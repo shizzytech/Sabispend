@@ -29,10 +29,13 @@ export type Expense = {
   isPayWhenYouCan: boolean;
 };
 
+export type GroupType = 'friends' | 'house' | 'church' | 'event' | 'custom';
+
 export type Group = {
   id:string;
   name: string;
   iconUrl: string;
+  type: GroupType;
   members: Member[];
   expenses: Expense[];
   creatorId: string;
