@@ -16,7 +16,7 @@ const SendReminderInputSchema = z.object({
   amount: z.number().describe('The amount owed.'),
   reason: z.string().describe('The reason for the debt.'),
   groupName: z.string().describe('The name of the group the debt is associated with.'),
-  specialRequest: z.string().optional().describe('Any special request from the sender regarding the reminder delivery.'),
+  tone: z.enum(['friendly', 'neutral', 'very-gentle']).describe('The desired tone of the reminder message.'),
 });
 export type SendReminderInput = z.infer<typeof SendReminderInputSchema>;
 
@@ -37,13 +37,15 @@ const prompt = ai.definePrompt({
 
   Create a personalized message for {{recipientName}} regarding a debt of ₦{{amount}} for {{reason}} in the {{groupName}} group.
 
-  Ensure the message is friendly and avoids any language that could be perceived as aggressive or accusatory.
+  The tone of the message should be {{tone}}.
+  - If 'friendly', be warm and casual. Use emojis where appropriate.
+  - If 'neutral', be polite and to the point.
+  - If 'very-gentle', be extra considerate and soft, suggesting flexibility and opening a door for conversation.
 
-  Incorporate the following special request from the sender, if provided: {{{specialRequest}}}
-
-  If no special request is provided, maintain a tone of understanding and flexibility.
-
-  The message should be appropriate for sending via WhatsApp or SMS.
+  Always ensure the message is respectful and avoids any language that could be perceived as aggressive or accusatory.
+  The message should be concise, clear, and appropriate for sending via WhatsApp or SMS.
+  Start with a friendly greeting like 'Hi {{recipientName}} 👋🏽,'.
+  End with a warm closing. For 'very-gentle' tone, something like 'No pressure at all! 💛'.
   `,
 });
 

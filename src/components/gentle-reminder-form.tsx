@@ -16,14 +16,16 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form';
-import { Textarea } from '@/components/ui/textarea';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Send } from 'lucide-react';
 import { type Expense, type User } from '@/lib/definitions';
 
 const FormSchema = z.object({
-  specialRequest: z.string().optional(),
+  tone: z.enum(['friendly', 'neutral', 'very-gentle'], {
+    required_error: 'Please select a message tone.',
+  }),
 });
 
 type GentleReminderFormProps = {
@@ -39,6 +41,9 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
 
   const form = useForm<z.infer<typeof FormSchema>>({
     resolver: zodResolver(FormSchema),
+    defaultValues: {
+      tone: 'friendly',
+    },
   });
 
   async function onSubmit(data: z.infer<typeof FormSchema>) {
@@ -52,7 +57,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
       amount: debtAmount,
       reason: expense.description,
       groupName: groupName,
-      specialRequest: data.specialRequest,
+      tone: data.tone,
     };
 
     try {
@@ -70,10 +75,10 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
     }
   }
 
-  const handleSend = () => {
+  const handleSend = (channel: 'WhatsApp' | 'In-App') => {
      toast({
         title: 'Reminder Sent!',
-        description: `Your gentle reminder has been sent to ${recipient.name}.`,
+        description: `Your gentle reminder has been sent to ${recipient.name} via ${channel}.`,
       });
   }
 
@@ -97,23 +102,50 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
 
               <FormField
                 control={form.control}
-                name="specialRequest"
+                name="tone"
                 render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Special Request (Optional)</FormLabel>
+                  <FormItem className="space-y-3">
+                    <FormLabel>Message Tone</FormLabel>
                     <FormControl>
-                      <Textarea
-                        placeholder="e.g., 'Please be extra nice, they are going through a tough time' or 'Mention that we can talk about a payment plan.'"
-                        {...field}
-                      />
+                      <RadioGroup
+                        onValueChange={field.onChange}
+                        defaultValue={field.value}
+                        className="flex flex-col space-y-2"
+                      >
+                        <FormItem className="flex items-center space-x-3 space-y-0">
+                          <FormControl>
+                            <RadioGroupItem value="friendly" />
+                          </FormControl>
+                          <FormLabel className="font-normal">
+                            Friendly & Casual
+                          </FormLabel>
+                        </FormItem>
+                        <FormItem className="flex items-center space-x-3 space-y-0">
+                          <FormControl>
+                            <RadioGroupItem value="neutral" />
+                          </FormControl>
+                          <FormLabel className="font-normal">
+                            Polite & Direct
+                          </FormLabel>
+                        </FormItem>
+                        <FormItem className="flex items-center space-x-3 space-y-0">
+                          <FormControl>
+                            <RadioGroupItem value="very-gentle" />
+                          </FormControl>
+                          <FormLabel className="font-normal">
+                            Extra Gentle & Flexible
+                          </FormLabel>
+                        </FormItem>
+                      </RadioGroup>
                     </FormControl>
-                    <FormDescription>
-                      The AI will incorporate this into the message.
+                     <FormDescription>
+                      The AI will generate a message based on your selection.
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
+
               <Button type="submit" disabled={isLoading} className="w-full">
                 {isLoading ? (
                   <>
@@ -139,9 +171,14 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
             <div className="p-4 bg-background rounded-lg border whitespace-pre-wrap font-body">
               {generatedMessage}
             </div>
-            <Button onClick={handleSend} className="w-full">
-              <Send className="mr-2 h-4 w-4" /> Send via WhatsApp (Mock)
-            </Button>
+            <div className="grid grid-cols-2 gap-4">
+               <Button onClick={() => handleSend('In-App')} variant="outline">
+                <Send className="mr-2 h-4 w-4" /> Send In-App (Mock)
+              </Button>
+              <Button onClick={() => handleSend('WhatsApp')}>
+                <Send className="mr-2 h-4 w-4" /> Send via WhatsApp (Mock)
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}
