@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -16,6 +16,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, UploadCloud } from 'lucide-react';
+import Image from 'next/image';
 
 type Debt = {
   to: string;
@@ -31,13 +32,19 @@ type UploadProofDialogProps = {
 
 export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialogProps) {
   const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (event.target.files) {
-      setFile(event.target.files[0]);
+    if (event.target.files && event.target.files[0]) {
+      const selectedFile = event.target.files[0];
+      setFile(selectedFile);
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+      setPreviewUrl(URL.createObjectURL(selectedFile));
     }
   };
 
@@ -56,22 +63,33 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
     setTimeout(() => {
       setIsLoading(false);
       onOpenChange(false);
-      setFile(null); // Reset file input
       toast({
         title: 'Proof Submitted!',
         description: `Your payment proof for '${debt.for}' has been submitted for verification.`,
       });
     }, 1500);
   };
-  
-  // Reset state when dialog closes
+
   const handleOpenChange = (open: boolean) => {
     if (!open) {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
       setFile(null);
       setNote('');
+      setPreviewUrl(null);
     }
     onOpenChange(open);
-  }
+  };
+  
+  // Clean up the object URL on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -83,18 +101,26 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-4">
-          <div className="grid w-full max-w-sm items-center gap-1.5">
+          <div className="grid w-full items-center gap-1.5">
             <Label htmlFor="picture">Payment Screenshot</Label>
             <div className="flex items-center justify-center w-full">
-                <label htmlFor="dropzone-file" className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed rounded-lg cursor-pointer bg-muted hover:bg-muted/80">
-                    <div className="flex flex-col items-center justify-center pt-5 pb-6 text-center">
-                        <UploadCloud className="w-8 h-8 mb-2 text-muted-foreground" />
-                        <p className="mb-2 text-sm text-muted-foreground px-2">
-                            {file ? file.name : <><span className="font-semibold">Click to upload</span> or drag and drop</>}
-                        </p>
-                    </div>
-                    <Input id="dropzone-file" type="file" className="hidden" onChange={handleFileChange} accept="image/png, image/jpeg, image/gif" />
-                </label>
+              <label
+                htmlFor="dropzone-file"
+                className="relative flex flex-col items-center justify-center w-full h-40 border-2 border-dashed rounded-lg cursor-pointer bg-muted hover:bg-muted/80 overflow-hidden"
+              >
+                {previewUrl ? (
+                  <Image src={previewUrl} alt="Payment proof preview" layout="fill" objectFit="contain" />
+                ) : (
+                  <div className="flex flex-col items-center justify-center text-center">
+                    <UploadCloud className="w-8 h-8 mb-2 text-muted-foreground" />
+                    <p className="mb-1 text-sm text-muted-foreground">
+                      <span className="font-semibold">Click to upload</span> or drag and drop
+                    </p>
+                    <p className="text-xs text-muted-foreground">PNG, JPG, or GIF</p>
+                  </div>
+                )}
+                <Input id="dropzone-file" type="file" className="hidden" onChange={handleFileChange} accept="image/png, image/jpeg, image/gif" />
+              </label>
             </div>
           </div>
           <div className="space-y-2">
@@ -115,7 +141,7 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
           </DialogClose>
           <Button onClick={handleSubmit} disabled={isLoading || !file}>
             {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Mark as Paid
+            Submit for Verification
           </Button>
         </DialogFooter>
       </DialogContent>
