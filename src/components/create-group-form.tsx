@@ -57,11 +57,16 @@ export function CreateGroupForm() {
 
   function onSubmit(values: z.infer<typeof formSchema>) {
     console.log(values);
+    // This is a mock submission. In a real app, you would create the group,
+    // get its new ID, and then redirect.
+    // For now, we'll redirect to the "add members" page for an existing mock group.
+    const mockGroupId = 'group-3'; 
+    
     toast({
-      title: "Group Created! 🎉",
-      description: `The group "${values.name}" has been successfully created.`,
+      title: "Step 1 Complete!",
+      description: `The group "${values.name}" has been created. Now add your members.`,
     });
-    router.push("/dashboard");
+    router.push(`/groups/${mockGroupId}/add-members`);
   }
 
   return (
@@ -176,7 +181,7 @@ export function CreateGroupForm() {
             />
 
             <Button type="submit" className="w-full">
-              Create Group
+              Continue to Add Members
             </Button>
           </form>
         </Form>
