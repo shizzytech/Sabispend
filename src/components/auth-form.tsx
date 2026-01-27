@@ -1,59 +1,60 @@
 "use client";
 
 import { useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
+import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertCircle, Chrome } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
+import Link from 'next/link';
+import { Loader2 } from 'lucide-react';
 
 export default function AuthForm() {
-  const [isSignUp, setIsSignUp] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const router = useRouter();
 
-  const supabase = createClient();
-
-  const handleAuth = async () => {
-    setError(null);
-    setMessage(null);
-    if (isSignUp) {
-      const { error } = await supabase.auth.signUp({ email, password });
-      if (error) {
-        setError(error.message);
-      } else {
-        setMessage('Check your email for the confirmation link!');
-      }
-    } else {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) {
-        setError(error.message);
-      } else {
-        window.location.href = '/dashboard';
-      }
+  const handleSendOtp = async () => {
+    // Basic validation
+    if (!phoneNumber.startsWith('+234') || phoneNumber.length < 14) {
+      setError('Please enter a valid Nigerian phone number starting with +234, e.g., +234 801 234 5678.');
+      return;
     }
+    setLoading(true);
+    setError(null);
+    // Mock sending OTP
+    console.log(`Sending OTP to ${phoneNumber}`);
+    setTimeout(() => {
+      setOtpSent(true);
+      setLoading(false);
+    }, 1000);
   };
 
-  const handleGoogleLogin = async () => {
-    await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${location.origin}/auth/callback`,
-      },
-    });
+  const handleVerifyOtp = async () => {
+    setLoading(true);
+    setError(null);
+    // Mock verifying OTP
+    console.log(`Verifying OTP ${otp}`);
+    setTimeout(() => {
+      // On successful verification, redirect
+      router.push('/dashboard');
+    }, 1000);
   };
 
   return (
     <div className="w-full max-w-sm space-y-6">
       <div className="text-center">
         <h1 className="text-3xl font-headline text-foreground">
-          {isSignUp ? 'Create an Account' : 'Welcome Back'}
+          {otpSent ? 'Enter OTP' : 'Welcome to Ajo Pal'}
         </h1>
         <p className="text-muted-foreground mt-2">
-          {isSignUp ? 'Start managing your group expenses.' : 'Sign in to continue to Ajo Pal'}
+          {otpSent
+            ? `We've sent a code to ${phoneNumber}`
+            : 'Enter your phone number to get started.'}
         </p>
       </div>
 
@@ -65,61 +66,64 @@ export default function AuthForm() {
         </Alert>
       )}
 
-      {message && (
-        <Alert>
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Success</AlertTitle>
-          <AlertDescription>{message}</AlertDescription>
-        </Alert>
+      {!otpSent ? (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="phone">Phone Number</Label>
+            <Input
+              id="phone"
+              type="tel"
+              placeholder="+234 801 234 5678"
+              value={phoneNumber}
+              onChange={(e) => setPhoneNumber(e.target.value)}
+              required
+            />
+          </div>
+          <Button onClick={handleSendOtp} disabled={loading} className="w-full">
+            {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {loading ? 'Sending...' : 'Send OTP'}
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="otp">One-Time Password</Label>
+            <Input
+              id="otp"
+              type="text"
+              inputMode='numeric'
+              placeholder="123456"
+              value={otp}
+              onChange={(e) => setOtp(e.target.value)}
+              required
+            />
+          </div>
+          <Button onClick={handleVerifyOtp} disabled={loading} className="w-full">
+             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {loading ? 'Verifying...' : 'Continue'}
+          </Button>
+            <p className="text-center text-sm text-muted-foreground">
+                Didn't receive a code?{' '}
+                <button onClick={handleSendOtp} disabled={loading} className="font-medium text-primary hover:underline disabled:text-muted-foreground disabled:no-underline">
+                    Resend
+                </button>
+            </p>
+        </div>
       )}
-
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="email">Email Address</Label>
-          <Input
-            id="email"
-            type="email"
-            placeholder="name@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="password">Password</Label>
-          <Input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </div>
-        <Button onClick={handleAuth} className="w-full">
-          {isSignUp ? 'Sign Up' : 'Sign In'}
-        </Button>
-      </div>
 
       <div className="relative">
         <div className="absolute inset-0 flex items-center">
           <span className="w-full border-t" />
         </div>
         <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-background px-2 text-muted-foreground">Or continue with</span>
+          <span className="bg-background px-2 text-muted-foreground">Or</span>
         </div>
       </div>
       
-      <Button variant="outline" className="w-full" onClick={handleGoogleLogin}>
-        <Chrome className="mr-2 h-4 w-4" />
-        Google
+      <Button variant="outline" className="w-full" asChild>
+        <Link href="/dashboard">Continue without signup</Link>
       </Button>
       
-      <div className="text-center text-sm">
-        {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
-        <button onClick={() => setIsSignUp(!isSignUp)} className="font-medium text-primary hover:underline">
-          {isSignUp ? 'Sign In' : 'Sign Up'}
-        </button>
-      </div>
     </div>
   );
 }

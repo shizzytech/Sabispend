@@ -1,5 +1,3 @@
-import { createClient } from '@/lib/supabase/server';
-import { redirect } from 'next/navigation';
 import Header from '@/components/header';
 import {
   Card,
@@ -15,6 +13,7 @@ import Image from 'next/image';
 import { ArrowDownLeft, ArrowUpRight, PlusCircle } from 'lucide-react';
 
 export default async function Dashboard() {
+  /*
   const supabase = createClient();
   const {
     data: { user },
@@ -23,6 +22,7 @@ export default async function Dashboard() {
   if (!user) {
     redirect('/login');
   }
+  */
 
   // Mock data for current user
   const currentUserId = currentUser.id;
@@ -66,7 +66,7 @@ export default async function Dashboard() {
         <div className="container mx-auto">
           <div className="mb-8">
             <h1 className="font-headline text-3xl md:text-4xl">
-              Hello, {user?.user_metadata.full_name?.split(' ')[0] || 'Friend'}!
+              Hello, {currentUser.name.split(' ')[0] || 'Friend'}!
             </h1>
             <p className="text-muted-foreground">Here’s your financial summary.</p>
           </div>

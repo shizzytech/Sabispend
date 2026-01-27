@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
@@ -12,19 +11,32 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { PlusCircle } from 'lucide-react';
+import { currentUser } from '@/lib/data';
 
 export default async function Header() {
+  /*
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
 
   if (!user) {
     redirect('/login');
   }
+  */
+  
+  // MOCK USER since auth is bypassed
+  const user = {
+      email: currentUser.email,
+      user_metadata: {
+          full_name: currentUser.name,
+          avatar_url: currentUser.avatarUrl
+      }
+  }
+
 
   const handleLogout = async () => {
     'use server';
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    // This is a mock logout. In a real app, you would clear the session.
+    console.log("Mock logout");
     redirect('/login');
   };
 
@@ -52,7 +64,7 @@ export default async function Header() {
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="relative h-8 w-8 rounded-full">
                   <Avatar className="h-9 w-9">
-                    <AvatarImage src={user.user_metadata.avatar_url} alt={user.email} />
+                    <AvatarImage src={user.user_metadata.avatar_url} alt={user.email || ''} />
                     <AvatarFallback>{getInitials(user.email || 'A')}</AvatarFallback>
                   </Avatar>
                 </Button>
