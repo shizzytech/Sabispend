@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   DropdownMenu,
@@ -12,8 +11,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { PlusCircle } from 'lucide-react';
 import { currentUser } from '@/lib/data';
+import { logout } from '@/app/actions';
 
-export default async function Header() {
+export default function Header() {
   /*
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -31,14 +31,6 @@ export default async function Header() {
           avatar_url: currentUser.avatarUrl
       }
   }
-
-
-  const handleLogout = async () => {
-    'use server';
-    // This is a mock logout. In a real app, you would clear the session.
-    console.log("Mock logout");
-    redirect('/login');
-  };
 
   const getInitials = (email: string) => {
     return email?.charAt(0).toUpperCase() || 'U';
@@ -88,7 +80,7 @@ export default async function Header() {
                   <Link href="/settings">Settings</Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <form action={handleLogout}>
+                <form action={logout}>
                   <DropdownMenuItem asChild>
                     <button type="submit" className="w-full">Log out</button>
                   </DropdownMenuItem>
