@@ -32,7 +32,7 @@ export async function sendReminder(input: SendReminderInput): Promise<SendRemind
 
 const prompt = ai.definePrompt({
   name: 'gentleReminderPrompt',
-  model: googleAI.model('gemini-pro'),
+  model: googleAI.model('gemini-1.5-pro-latest'),
   input: {schema: SendReminderInputSchema},
   output: {schema: SendReminderOutputSchema},
   prompt: `You are a helpful assistant that crafts gentle and respectful reminders for debts.
