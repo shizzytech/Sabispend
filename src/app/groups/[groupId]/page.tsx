@@ -95,12 +95,13 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                                   <AvatarImage src={member.avatarUrl} />
                                                   <AvatarFallback>{getInitials(member.name)}</AvatarFallback>
                                                 </Avatar>
-                                                <span>{member.name} owes ₦{split.amount.toLocaleString()}</span>
+                                                <span>{member.name}'s share is ₦{split.amount.toLocaleString()}</span>
                                               </div>
                                               {split.isPaid ? (
                                                 <Badge variant="outline" className="text-green-600 border-green-300">Paid</Badge>
                                               ) : (
-                                                <div className="flex gap-2">
+                                                <div className="flex items-center gap-2">
+                                                    <Badge variant="secondary">Pending</Badge>
                                                     <Dialog>
                                                       <DialogTrigger asChild>
                                                         <Button variant="ghost" size="sm"><Handshake className="h-4 w-4 mr-1"/>Send Reminder</Button>
@@ -143,7 +144,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                  <Card>
                     <CardHeader>
                         <CardTitle>Group Balances</CardTitle>
-                        <CardDescription>Who is up and who is down.</CardDescription>
+                        <CardDescription>Who's up and who's down.</CardDescription>
                     </CardHeader>
                     <CardContent>
                        <ul className="space-y-3">
@@ -156,8 +157,8 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                 </Avatar>
                                 <span>{member.name}</span>
                                </div>
-                                <span className={`font-bold ${member.balance > 0 ? 'text-green-600' : member.balance < 0 ? 'text-red-600' : 'text-muted-foreground'}`}>
-                                    {member.balance > 0 ? `+₦${member.balance.toLocaleString()}` : member.balance < 0 ? `-₦${Math.abs(member.balance).toLocaleString()}` : 'Settled'}
+                                <span className={`font-medium ${member.balance > 0 ? 'text-green-600' : member.balance < 0 ? 'text-red-600' : 'text-muted-foreground'}`}>
+                                    {member.balance > 0 ? `Gets back ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Contributes ₦${Math.abs(member.balance).toLocaleString()}` : 'Settled up'}
                                 </span>
                             </li>
                         ))}
