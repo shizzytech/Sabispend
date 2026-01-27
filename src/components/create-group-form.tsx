@@ -146,7 +146,7 @@ export function CreateGroupForm() {
                           className="flex items-center justify-center"
                         >
                           <FormControl>
-                            <>
+                            <div>
                               <RadioGroupItem
                                 value={icon.imageUrl}
                                 id={icon.id}
@@ -169,7 +169,7 @@ export function CreateGroupForm() {
                                   }`}
                                 />
                               </Label>
-                            </>
+                            </div>
                           </FormControl>
                         </FormItem>
                       ))}
