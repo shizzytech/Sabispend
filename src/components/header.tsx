@@ -84,6 +84,9 @@ export default async function Header() {
                 <DropdownMenuItem asChild>
                   <Link href="/history">Transaction History</Link>
                 </DropdownMenuItem>
+                 <DropdownMenuItem asChild>
+                  <Link href="/settings">Settings</Link>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <form action={handleLogout}>
                   <DropdownMenuItem asChild>
