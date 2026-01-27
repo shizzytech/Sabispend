@@ -5,12 +5,13 @@ import {
   CardHeader,
   CardTitle,
   CardDescription,
+  CardFooter,
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import { groups, getBalances, currentUser, users } from '@/lib/data';
 import Image from 'next/image';
-import { ArrowDownLeft, ArrowUpRight, PlusCircle } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, PlusCircle, ArrowRight } from 'lucide-react';
 
 export default async function Dashboard() {
   /*
@@ -121,7 +122,7 @@ export default async function Dashboard() {
                   <ul className="space-y-3">
                     {debts.youAreOwed.slice(0, 3).map((debt, i) => (
                       <li key={i} className="flex justify-between items-center text-sm p-2 rounded-md bg-background">
-                        <span><strong>{debt.from}</strong> owes you</span>
+                        <span><strong>{debt.from}</strong> owes you for "{debt.for}"</span>
                         <span className="font-bold">₦{debt.amount.toLocaleString()}</span>
                       </li>
                     ))}
@@ -142,7 +143,7 @@ export default async function Dashboard() {
                   <ul className="space-y-3">
                     {debts.youOwe.slice(0, 3).map((debt, i) => (
                       <li key={i} className="flex justify-between items-center text-sm p-2 rounded-md bg-background">
-                        <span>You owe <strong>{debt.to}</strong></span>
+                        <span>You owe <strong>{debt.to}</strong> for "{debt.for}"</span>
                         <span className="font-bold">₦{debt.amount.toLocaleString()}</span>
                       </li>
                     ))}
@@ -151,6 +152,15 @@ export default async function Dashboard() {
                   <p className="text-sm text-muted-foreground">You don't owe anyone. Great job!</p>
                 )}
               </CardContent>
+               {debts.youOwe.length > 0 && (
+                <CardFooter>
+                  <Button asChild variant="secondary" className="w-full">
+                    <Link href="/my-debts">
+                      Manage All Your Debts <ArrowRight className="ml-2 h-4 w-4" />
+                    </Link>
+                  </Button>
+                </CardFooter>
+              )}
             </Card>
           </div>
 

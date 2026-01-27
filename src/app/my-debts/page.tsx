@@ -1,0 +1,132 @@
+'use client';
+
+import * as React from 'react';
+import Header from '@/components/header';
+import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { groups, currentUser, users } from '@/lib/data';
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { UploadCloud, FileText } from 'lucide-react';
+import { UploadProofDialog } from '@/components/upload-proof-dialog';
+import Link from 'next/link';
+
+
+type Debt = {
+  to: string;
+  toAvatar: string;
+  toInitials: string;
+  amount: number;
+  for: string;
+  group: string;
+  groupId: string;
+};
+
+export default function MyDebtsPage() {
+  const [selectedDebt, setSelectedDebt] = React.useState<Debt | null>(null);
+  const [isDialogOpen, setIsDialogOpen] = React.useState(false);
+
+  const currentUserId = currentUser.id;
+  
+  const debts: Debt[] = [];
+
+  groups.forEach(group => {
+    group.expenses.forEach(expense => {
+      const userSplit = expense.splits.find(s => s.userId === currentUserId);
+      if (userSplit && expense.paidBy !== currentUserId && !userSplit.isPaid) {
+        const payer = users.find(u => u.id === expense.paidBy);
+        if(payer) {
+          debts.push({ 
+            to: payer.name, 
+            toAvatar: payer.avatarUrl,
+            toInitials: payer.name?.split(' ').map(n => n[0]).join('') || 'U',
+            amount: userSplit.amount, 
+            for: expense.description, 
+            group: group.name,
+            groupId: group.id
+          });
+        }
+      }
+    });
+  });
+
+  const handleUploadClick = (debt: Debt) => {
+    setSelectedDebt(debt);
+    setIsDialogOpen(true);
+  };
+  
+  return (
+    <>
+      <div className="flex min-h-screen w-full flex-col">
+        <Header />
+        <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col gap-4 bg-background p-4 md:gap-8 md:p-10">
+          <div className="container mx-auto max-w-4xl">
+            <div className="mb-8">
+              <Button asChild variant="link" className="p-0 text-muted-foreground mb-2">
+                <Link href="/dashboard">
+                  &larr; Back to Dashboard
+                </Link>
+              </Button>
+              <h1 className="font-headline text-3xl md:text-4xl">Your Outstanding Balances</h1>
+              <p className="text-muted-foreground">A clear view of what you owe, with no shame.</p>
+            </div>
+            
+            {debts.length > 0 ? (
+              <div className="space-y-4">
+                {debts.map((debt, i) => (
+                  <Card key={i}>
+                    <CardContent className="p-4 grid grid-cols-1 md:grid-cols-3 items-center gap-4">
+                      <div className="flex items-center gap-4 col-span-1">
+                        <Avatar className="h-12 w-12">
+                          <AvatarImage src={debt.toAvatar} />
+                          <AvatarFallback>{debt.toInitials}</AvatarFallback>
+                        </Avatar>
+                        <div>
+                          <p className="text-sm text-muted-foreground">You owe</p>
+                          <p className="font-semibold">{debt.to}</p>
+                        </div>
+                      </div>
+                      
+                      <div className="col-span-1">
+                        <p className="font-bold text-xl md:text-center">₦{debt.amount.toLocaleString()}</p>
+                        <p className="text-sm text-muted-foreground md:text-center">for "{debt.for}"</p>
+                         <p className="text-sm text-muted-foreground md:text-center">
+                           in <Link href={`/groups/${debt.groupId}`} className="font-medium text-primary hover:underline">{debt.group}</Link>
+                         </p>
+                      </div>
+
+                      <div className="flex justify-end items-center gap-2 col-span-1">
+                         <Button variant="outline" size="sm" className="bg-transparent" disabled>Pay Later</Button>
+                         <Button size="sm" onClick={() => handleUploadClick(debt)}>
+                            <UploadCloud className="mr-2 h-4 w-4" />
+                            Mark as Paid
+                         </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            ) : (
+              <div className="text-center py-20 border-2 border-dashed rounded-lg">
+                <FileText className="mx-auto h-12 w-12 text-muted-foreground" />
+                <h3 className="mt-4 text-lg font-semibold">All Clear!</h3>
+                <p className="text-muted-foreground mt-2">You have no outstanding balances.</p>
+                 <Button asChild className="mt-4">
+                  <Link href="/dashboard">
+                    Go to Dashboard
+                  </Link>
+                </Button>
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+      {selectedDebt && (
+        <UploadProofDialog 
+          debt={selectedDebt} 
+          open={isDialogOpen}
+          onOpenChange={setIsDialogOpen}
+        />
+      )}
+    </>
+  );
+}
