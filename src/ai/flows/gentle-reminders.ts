@@ -9,6 +9,7 @@
  */
 
 import {ai} from '@/ai/genkit';
+import {googleAI} from '@genkit-ai/google-genai';
 import {z} from 'genkit';
 
 const SendReminderInputSchema = z.object({
@@ -31,6 +32,7 @@ export async function sendReminder(input: SendReminderInput): Promise<SendRemind
 
 const prompt = ai.definePrompt({
   name: 'gentleReminderPrompt',
+  model: googleAI.model('gemini-1.5-flash-latest'),
   input: {schema: SendReminderInputSchema},
   output: {schema: SendReminderOutputSchema},
   prompt: `You are a helpful assistant that crafts gentle and respectful reminders for debts.
