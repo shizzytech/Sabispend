@@ -81,6 +81,10 @@ export default async function Header() {
                   </div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem asChild>
+                  <Link href="/history">Transaction History</Link>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <form action={handleLogout}>
                   <DropdownMenuItem asChild>
                     <button type="submit" className="w-full">Log out</button>
