@@ -1,0 +1,211 @@
+import { createClient } from '@/lib/supabase/server';
+import { redirect } from 'next/navigation';
+import Header from '@/components/header';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import Link from 'next/link';
+import { groups, getBalances, currentUser, users } from '@/lib/data';
+import Image from 'next/image';
+import { ArrowDownLeft, ArrowUpRight, PlusCircle } from 'lucide-react';
+
+export default async function Dashboard() {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    redirect('/login');
+  }
+
+  // Mock data for current user
+  const currentUserId = currentUser.id;
+  const balance = getBalances(currentUserId);
+  const userGroups = groups.filter(g => g.members.some(m => m.id === currentUserId));
+
+  // Find who owes you and whom you owe from all expenses
+  const debts = {
+    youAreOwed: [] as { from: string, amount: number, for: string, group: string }[],
+    youOwe: [] as { to: string, amount: number, for: string, group: string }[],
+  }
+
+  groups.forEach(group => {
+    group.expenses.forEach(expense => {
+      // If current user paid, others owe them
+      if (expense.paidBy === currentUserId) {
+        expense.splits.forEach(split => {
+          if (split.userId !== currentUserId && !split.isPaid) {
+            const member = users.find(u => u.id === split.userId);
+            if(member) {
+              debts.youAreOwed.push({ from: member.name, amount: split.amount, for: expense.description, group: group.name });
+            }
+          }
+        });
+      }
+      // If someone else paid and current user is in split
+      const userSplit = expense.splits.find(s => s.userId === currentUserId);
+      if (userSplit && expense.paidBy !== currentUserId && !userSplit.isPaid) {
+        const payer = users.find(u => u.id === expense.paidBy);
+        if(payer) {
+          debts.youOwe.push({ to: payer.name, amount: userSplit.amount, for: expense.description, group: group.name });
+        }
+      }
+    });
+  });
+
+  return (
+    <div className="flex min-h-screen w-full flex-col">
+      <Header />
+      <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col gap-4 bg-background p-4 md:gap-8 md:p-10">
+        <div className="container mx-auto">
+          <div className="mb-8">
+            <h1 className="font-headline text-3xl md:text-4xl">
+              Hello, {user?.user_metadata.full_name?.split(' ')[0] || 'Friend'}!
+            </h1>
+            <p className="text-muted-foreground">Here’s your financial summary.</p>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-3 mb-8">
+            <Card className="bg-green-100 border-green-200">
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between">
+                  <span>You are owed</span>
+                  <ArrowUpRight className="h-5 w-5 text-green-700" />
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-3xl font-bold text-green-800">
+                  ₦{balance.owed.toLocaleString()}
+                </p>
+              </CardContent>
+            </Card>
+            <Card className="bg-red-100 border-red-200">
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between">
+                  <span>You owe</span>
+                  <ArrowDownLeft className="h-5 w-5 text-red-700" />
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-3xl font-bold text-red-800">
+                  ₦{balance.owes.toLocaleString()}
+                </p>
+              </CardContent>
+            </Card>
+            <Card className={balance.net >= 0 ? 'bg-blue-100 border-blue-200' : 'bg-orange-100 border-orange-200'}>
+              <CardHeader>
+                <CardTitle>Net Balance</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className={`text-3xl font-bold ${balance.net >= 0 ? 'text-blue-800' : 'text-orange-800'}`}>
+                  {balance.net < 0 ? '-' : ''}₦{Math.abs(balance.net).toLocaleString()}
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+          
+          <div className="grid gap-8 md:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>Pending Contributions</CardTitle>
+                <CardDescription>A quick look at who owes you.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {debts.youAreOwed.length > 0 ? (
+                  <ul className="space-y-3">
+                    {debts.youAreOwed.slice(0, 3).map((debt, i) => (
+                      <li key={i} className="flex justify-between items-center text-sm p-2 rounded-md bg-background">
+                        <span><strong>{debt.from}</strong> owes you</span>
+                        <span className="font-bold">₦{debt.amount.toLocaleString()}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-muted-foreground">You are all settled up!</p>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Your Outstanding Balances</CardTitle>
+                <CardDescription>A gentle reminder of what you owe.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {debts.youOwe.length > 0 ? (
+                  <ul className="space-y-3">
+                    {debts.youOwe.slice(0, 3).map((debt, i) => (
+                      <li key={i} className="flex justify-between items-center text-sm p-2 rounded-md bg-background">
+                        <span>You owe <strong>{debt.to}</strong></span>
+                        <span className="font-bold">₦{debt.amount.toLocaleString()}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-muted-foreground">You don't owe anyone. Great job!</p>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="mt-8">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="font-headline text-2xl">Your Groups</h2>
+              <Button variant="outline" asChild>
+                <Link href="/groups/create">
+                  <PlusCircle className="mr-2 h-4 w-4" />
+                  New Group
+                </Link>
+              </Button>
+            </div>
+            {userGroups.length > 0 ? (
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {userGroups.map((group) => (
+                  <Link key={group.id} href={`/groups/${group.id}`} passHref>
+                    <Card className="hover:shadow-lg transition-shadow cursor-pointer h-full flex flex-col">
+                      <CardHeader className="flex-row items-center gap-4">
+                        <Image
+                          src={group.iconUrl}
+                          alt={group.name}
+                          width={64}
+                          height={64}
+                          className="rounded-lg aspect-square object-cover"
+                        />
+                        <div>
+                          <CardTitle className="font-headline">{group.name}</CardTitle>
+                          <CardDescription>{group.members.length} members</CardDescription>
+                        </div>
+                      </CardHeader>
+                      <CardContent className="flex-grow">
+                        <p className="text-sm text-muted-foreground">
+                          {group.expenses.length} expenses tracked.
+                        </p>
+                      </CardContent>
+                    </Card>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div className="text-center py-10 border-2 border-dashed rounded-lg">
+                <h3 className="text-lg font-semibold">No groups yet</h3>
+                <p className="text-muted-foreground mb-4">Create a group to start splitting bills with friends.</p>
+                <Button asChild>
+                  <Link href="/groups/create">
+                    <PlusCircle className="mr-2 h-4 w-4" />
+                    Create Your First Group
+                  </Link>
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
