@@ -1,4 +1,5 @@
 'use server';
+export const runtime = 'nodejs';
 
 /**
  * @fileOverview Sends friendly reminders via in-app notifications, WhatsApp, or SMS, customizable in frequency.
