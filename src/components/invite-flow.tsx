@@ -101,29 +101,28 @@ export function InviteFlow({ token, groupName, inviterName }: InviteFlowProps) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
       <div className="w-full max-w-md space-y-6">
-        <h1 className="text-3xl font-headline text-foreground">You've been invited to join a group</h1>
+        <h1 className="text-3xl font-headline text-foreground">👋 You’re invited to join a group on SabiSpend</h1>
+        
         <Card className="text-left w-full">
-          <CardHeader>
-            <CardTitle>{groupName}</CardTitle>
-            <CardDescription>Shared expenses group</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm font-medium">Invited by: {inviterName}</p>
-          </CardContent>
+            <CardContent className="p-6 space-y-3 text-base">
+                <p><span className="text-muted-foreground">Group name:</span> <span className="font-semibold">{groupName}</span></p>
+                <p><span className="text-muted-foreground">Created by:</span> <span className="font-semibold">{inviterName}</span></p>
+                <p><span className="text-muted-foreground">Purpose:</span> <span className="font-semibold">Shared expenses tracking</span></p>
+            </CardContent>
         </Card>
-        <p className="text-muted-foreground max-w-xs mx-auto">
-          Track shared expenses together so everyone knows who paid and who’s owing — no awkward talk.
-        </p>
+
         <div className="w-full space-y-2 pt-4">
           <Button size="lg" className="w-full" onClick={handleJoin}>
-            Join Group
+            Accept invite
           </Button>
-          <Button asChild variant="link" className="text-muted-foreground font-normal">
-            <Link href={`/decline/${token}`}>No thanks</Link>
+          <Button asChild variant="outline" size="lg" className="w-full">
+            <Link href={`/decline/${token}`}>Decline</Link>
           </Button>
         </div>
+
         <p className="text-xs text-muted-foreground !mt-8">
-          No signup required. <br />You can create an account later if you want.
+          No signup required to join. <br />
+          You can create an account later if you want.
         </p>
       </div>
     </div>
