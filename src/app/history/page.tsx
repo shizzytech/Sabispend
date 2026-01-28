@@ -8,23 +8,68 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
-import { groups, currentUser, users, expenses as allExpenses } from '@/lib/data';
 import { List } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { requireUser } from '@/lib/auth/require-user';
+import { createClient } from '@/lib/supabase/server';
 
 export default async function HistoryPage() {
-  await requireUser();
+  const user = await requireUser();
+  const supabase = createClient();
 
-  const currentUserId = currentUser.id;
+  // 1. Get participant ID for current user
+  const { data: participant } = await supabase
+    .from('participants')
+    .select('id')
+    .eq('user_id', user.id)
+    .single();
 
-  // For this MVP, we'll just show all expenses from all groups the user is in.
-  const userGroups = groups.filter(g => g.members.some(m => m.id === currentUserId));
-  const userGroupIds = userGroups.map(g => g.id);
-  const relevantExpenses = allExpenses
-    .filter(e => userGroupIds.includes(e.groupId))
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  if (!participant) {
+    return (
+        <div className="flex min-h-screen w-full flex-col">
+        <Header />
+        <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col gap-4 bg-background p-4 md:gap-8 md:p-10">
+            <div className="container mx-auto max-w-4xl">
+                <div className="text-center py-20 border-2 border-dashed rounded-lg">
+                    <h3 className="mt-4 text-lg font-semibold">Profile Not Ready</h3>
+                    <p className="text-muted-foreground mt-2">Your user profile is being set up. Please visit the dashboard first.</p>
+                    <Button asChild className="mt-4">
+                    <Link href="/dashboard">
+                        Go to Dashboard
+                    </Link>
+                    </Button>
+                </div>
+            </div>
+        </main>
+        </div>
+    );
+  }
+  const currentParticipantId = participant.id;
+
+  // 2. Get groups the user is a member of
+  const { data: groupMemberships } = await supabase
+    .from('group_members')
+    .select('group_id')
+    .eq('participant_id', currentParticipantId);
+
+  const groupIds = groupMemberships?.map(gm => gm.group_id) || [];
+
+  const { data: relevantExpenses, error } = await supabase
+      .from('expenses')
+      .select(`
+        *,
+        expense_splits(*),
+        groups (id, name),
+        participants (id, display_name)
+      `)
+      .in('group_id', groupIds)
+      .order('date', { ascending: false });
+
+  if (error) {
+    console.error('Error fetching history:', error);
+    // You might want to show an error message to the user
+  }
 
   return (
     <div className="flex min-h-screen w-full flex-col">
@@ -41,12 +86,10 @@ export default async function HistoryPage() {
             <p className="text-muted-foreground">A complete record of your transactions across all groups.</p>
           </div>
 
-          {relevantExpenses.length > 0 ? (
+          {relevantExpenses && relevantExpenses.length > 0 ? (
             <div className="space-y-6">
               {relevantExpenses.map(expense => {
-                const payer = users.find(u => u.id === expense.paidBy);
-                const group = groups.find(g => g.id === expense.groupId);
-                const userSplit = expense.splits.find(s => s.userId === currentUserId);
+                const userSplit = expense.expense_splits.find(s => s.participant_id === currentParticipantId);
 
                 return (
                   <Card key={expense.id}>
@@ -55,23 +98,23 @@ export default async function HistoryPage() {
                         <div>
                           <CardTitle className="text-lg">{expense.description}</CardTitle>
                           <CardDescription>
-                            In <Link href={`/groups/${group?.id}`} className="font-medium text-primary hover:underline">{group?.name}</Link> on {new Date(expense.date).toLocaleDateString()}
+                            In <Link href={`/groups/${expense.groups?.id}`} className="font-medium text-primary hover:underline">{expense.groups?.name}</Link> on {new Date(expense.date).toLocaleDateString()}
                           </CardDescription>
                         </div>
                         <div className="text-right">
                           <p className="font-bold text-lg">₦{expense.amount.toLocaleString()}</p>
-                           <p className="text-sm text-muted-foreground">Paid by {payer?.name}</p>
+                           <p className="text-sm text-muted-foreground">Paid by {expense.participants?.display_name || 'Someone'}</p>
                         </div>
                       </div>
                     </CardHeader>
-                    {userSplit && userSplit.userId !== expense.paidBy && (
+                    {userSplit && userSplit.participant_id !== expense.paid_by_participant_id && (
                       <CardContent>
                         <Separator className="my-2"/>
                         <div className="flex items-center justify-between text-sm mt-4">
                            <p>Your share:</p>
                            <div className="flex items-center gap-2">
                             <span>₦{userSplit.amount.toLocaleString()}</span>
-                             {userSplit.isPaid ? (
+                             {userSplit.is_paid ? (
                                 <Badge variant="outline" className="text-green-600 border-green-300">Paid</Badge>
                               ) : (
                                 <Badge variant="secondary">Pending</Badge>
