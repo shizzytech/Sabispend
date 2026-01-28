@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { requireUser } from "@/lib/auth/require-user";
 
 export default async function GroupPage({ params }: { params: { groupId: string } }) {
-  const authUser = await requireUser();
+  await requireUser();
 
   // NOTE: The logic below still uses mock data for demonstration.
   // In a real application, you would fetch the current user's profile
