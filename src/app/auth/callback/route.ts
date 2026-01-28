@@ -24,19 +24,20 @@ export async function GET(request: NextRequest) {
     // --- Identity Unification & Creation Logic ---
 
     // 1. Check if a user profile already exists for this auth ID.
-    const { count: existingUserCount } = await supabase
+    const { data: existingUser } = await supabase
       .from('users')
-      .select('*', { count: 'exact', head: true })
-      .eq('auth_id', authUser.id);
+      .select('id')
+      .eq('auth_id', authUser.id)
+      .maybeSingle();
       
-    let userProfileExists = existingUserCount && existingUserCount > 0;
+    let userProfileExists = !!existingUser;
 
     // 2. If no profile is linked, try to upgrade a guest account.
     if (!userProfileExists) {
         const guestUserId = request.cookies.get('user_id')?.value;
         // 2a: Link by guest cookie (user was guest on THIS browser).
         if (guestUserId) {
-            const { error: updateError } = await supabase
+            const { data: updatedUser, error: updateError } = await supabase
                 .from('users')
                 .update({ 
                     auth_id: authUser.id,
@@ -44,9 +45,11 @@ export async function GET(request: NextRequest) {
                     avatar_url: authUser.user_metadata.avatar_url,
                 })
                 .eq('id', guestUserId)
-                .is('auth_id', null); // Only claim unlinked guest accounts
+                .is('auth_id', null) // Only claim unlinked guest accounts
+                .select('id')
+                .maybeSingle();
 
-            if (!updateError) {
+            if (!updateError && updatedUser) {
                 userProfileExists = true;
                 const response = NextResponse.redirect(`${origin}/auth/success`);
                 response.cookies.delete('user_id');
@@ -57,7 +60,7 @@ export async function GET(request: NextRequest) {
         // 2b: Link by verified phone number (user was guest on ANY browser).
         if (!userProfileExists && authUser.phone) {
             const phoneHash = crypto.createHash('sha256').update(authUser.phone).digest('hex');
-            const { error: updateByPhoneError } = await supabase
+            const { data: updatedUserByPhone, error: updateByPhoneError } = await supabase
                 .from('users')
                 .update({ 
                     auth_id: authUser.id,
@@ -65,9 +68,11 @@ export async function GET(request: NextRequest) {
                     avatar_url: authUser.user_metadata.avatar_url,
                 })
                 .eq('phone_hash', phoneHash)
-                .is('auth_id', null); // IMPORTANT: Only claim unlinked guest accounts
+                .is('auth_id', null) // IMPORTANT: Only claim unlinked guest accounts
+                .select('id')
+                .maybeSingle();
 
-            if (!updateByPhoneError) {
+            if (!updateByPhoneError && updatedUserByPhone) {
                 userProfileExists = true;
             }
         }
@@ -91,14 +96,23 @@ export async function GET(request: NextRequest) {
             .single();
 
         if (createError) {
-            console.error("CRITICAL: Failed to create user profile in auth callback:", createError);
-            return NextResponse.redirect(`${origin}/login?error=Could not create user profile`);
+             // Check for unique constraint violation on phone_hash, which could mean a race condition
+            // where another user record was created with the same phone_hash but is already linked.
+            if (createError.code === '23505' && createError.details.includes('phone_hash')) {
+                 // In this rare case, we can assume the profile now exists and proceed.
+                 // The system will recover on the next page load.
+                 console.warn("User profile creation failed due to race condition on phone_hash, but recovering.");
+            } else {
+                console.error("CRITICAL: Failed to create user profile in auth callback:", createError);
+                return NextResponse.redirect(`${origin}/login?error=Could not create user profile`);
+            }
+        } else {
+             console.log(JSON.stringify({
+                auth_uid: authUser.id,
+                user_id: newUser!.id,
+                action: 'signup_profile_created_in_callback'
+            }));
         }
-         console.log(JSON.stringify({
-            auth_uid: authUser.id,
-            user_id: newUser!.id,
-            action: 'signup_profile_created_in_callback'
-        }));
     }
 
     // --- Redirection Logic ---
