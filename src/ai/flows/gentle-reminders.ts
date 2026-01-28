@@ -35,9 +35,9 @@ const prompt = ai.definePrompt({
   model: googleAI.model('gemini-2.5-flash'),
   input: {schema: SendReminderInputSchema},
   output: {schema: SendReminderOutputSchema},
-  prompt: `You are a helpful assistant that crafts gentle and respectful reminders for debts.
+  prompt: `You are a helpful assistant that crafts gentle and respectful reminders for pending payments.
 
-  Create a personalized message for {{recipientName}} regarding a debt of ₦{{amount}} for {{reason}} in the {{groupName}} group.
+  Create a personalized message for {{recipientName}} regarding their pending share of ₦{{amount}} for {{reason}} in the {{groupName}} group.
 
   The tone of the message should be {{tone}}.
   - If 'friendly', be warm and casual. Use emojis where appropriate.

@@ -158,7 +158,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                 <span>{member.name}</span>
                                </div>
                                 <span className={`font-medium ${member.balance > 0 ? 'text-primary' : member.balance < 0 ? 'text-amber-600' : 'text-muted-foreground'}`}>
-                                    {member.balance > 0 ? `Is owed ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Owes ₦${Math.abs(member.balance).toLocaleString()}` : 'All clear'}
+                                    {member.balance > 0 ? `Gets back ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Pending: ₦${Math.abs(member.balance).toLocaleString()}` : 'All clear'}
                                 </span>
                             </li>
                         ))}

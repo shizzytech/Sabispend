@@ -76,7 +76,7 @@ export default async function Dashboard() {
             <Card className="bg-primary/10 border-primary/20">
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
-                  <span>Owed to You</span>
+                  <span>Gets Back</span>
                   <ArrowUpRight className="h-5 w-5 text-primary" />
                 </CardTitle>
               </CardHeader>
@@ -89,7 +89,7 @@ export default async function Dashboard() {
             <Card className="bg-amber-500/10 border-amber-500/20">
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
-                  <span>Your Pending Shares</span>
+                  <span>Pending Shares</span>
                   <ArrowDownLeft className="h-5 w-5 text-amber-600" />
                 </CardTitle>
               </CardHeader>
@@ -114,15 +114,15 @@ export default async function Dashboard() {
           <div className="grid gap-8 md:grid-cols-2">
             <Card>
               <CardHeader>
-                <CardTitle>Money Owed to You</CardTitle>
-                <CardDescription>A quick look at money others owe you.</CardDescription>
+                <CardTitle>Pending Payments to You</CardTitle>
+                <CardDescription>A quick look at payments pending from others.</CardDescription>
               </CardHeader>
               <CardContent>
                 {debts.youAreOwed.length > 0 ? (
                   <ul className="space-y-3">
                     {debts.youAreOwed.slice(0, 3).map((debt, i) => (
                       <li key={i} className="flex justify-between items-center text-sm p-2 rounded-md bg-background">
-                        <span><strong>{debt.from}</strong> owes you for "{debt.for}"</span>
+                        <span><strong>{debt.from}</strong>'s share for "{debt.for}"</span>
                         <span className="font-bold">₦{debt.amount.toLocaleString()}</span>
                       </li>
                     ))}
@@ -135,7 +135,7 @@ export default async function Dashboard() {
 
             <Card>
               <CardHeader>
-                <CardTitle>Your Pending Contributions</CardTitle>
+                <CardTitle>Your Pending Shares</CardTitle>
                 <CardDescription>A gentle reminder of your shares to be paid.</CardDescription>
               </CardHeader>
               <CardContent>
@@ -149,7 +149,7 @@ export default async function Dashboard() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-sm text-muted-foreground">You don't owe anyone. All clear!</p>
+                  <p className="text-sm text-muted-foreground">You don't have any pending shares. All clear!</p>
                 )}
               </CardContent>
                {debts.youOwe.length > 0 && (
