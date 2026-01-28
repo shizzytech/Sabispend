@@ -19,8 +19,16 @@ const getInitials = (name: string | null) => {
 
 export default async function AddMembersPage({ params }: { params: { groupId: string } }) {
   noStore();
-  await requireUser();
+  const user = await requireUser();
   const supabase = createClient();
+
+  const { data: participant } = await supabase
+    .from('participants')
+    .select('display_name')
+    .eq('user_id', user.id)
+    .single();
+
+  const inviterName = participant?.display_name?.split(' ')[0] || 'A friend';
 
   const { data: group, error } = await supabase
     .from('groups')
@@ -43,6 +51,27 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
     ...(m.participants || {})
   })) || [];
 
+  const constructWhatsappLink = (token: string | null) => {
+    if (!token) return '';
+    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
+    const joinUrl = `${baseUrl}/invite/${token}`;
+    const declineUrl = `${baseUrl}/decline/${token}`;
+
+    const message = `👋 Hi!
+${inviterName} added you to a group on SabiSpend
+
+Group: ${group.name} 💼🌴
+
+This group helps everyone track shared expenses so nobody forgets who paid what.
+
+👉 Join group: ${joinUrl}
+❌ Decline: ${declineUrl}
+
+No signup needed. Just tap to join.`;
+    return `https://wa.me/?text=${encodeURIComponent(message)}`;
+  }
+
+
   return (
     <div className="flex min-h-screen w-full flex-col">
       <Header />
@@ -57,13 +86,13 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
           <Card className="mb-6">
             <CardHeader>
               <CardTitle className="flex items-center gap-2"><UserPlus /> Add with Phone Numbers</CardTitle>
-              <CardDescription>Add members using their phone numbers. They'll get an SMS invite.</CardDescription>
+              <CardDescription>Add members using their phone numbers. We'll generate a unique invite link for you to share via WhatsApp.</CardDescription>
             </CardHeader>
             <CardContent>
               <form action={inviteMember} className="flex gap-2">
                 <Input name="phone" type="tel" placeholder="+234 801 234 5678" required/>
                 <Input type="hidden" name="groupId" value={group.id} />
-                <Button type="submit">Add</Button>
+                <Button type="submit">Add Member</Button>
               </form>
             </CardContent>
           </Card>
@@ -84,18 +113,19 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
                         </Avatar>
                         <div>
                             <p className="font-medium">{member.display_name || 'Invited Member'}</p>
-                            <p className="text-xs text-muted-foreground">{member.status}</p>
+                            <p className="text-xs capitalize text-muted-foreground">{member.status}</p>
                         </div>
                       </div>
                       {member.status === 'pending' && member.invite_token && (
                         <Button variant="outline" size="sm" asChild>
-                            <Link href={`https://wa.me/?text=You've been invited to join the group "${group.name}" on SabiSpend. Join here: ${process.env.NEXT_PUBLIC_BASE_URL}/invite/${member.invite_token}`} target="_blank">
+                            <Link href={constructWhatsappLink(member.invite_token)} target="_blank">
                                 <Share2 className="mr-2 h-4 w-4"/>
                                 Share Invite
                             </Link>
                         </Button>
                       )}
                       {member.status === 'joined' && <Badge variant="secondary">Joined</Badge>}
+                      {member.status === 'declined' && <Badge variant="destructive">Declined</Badge>}
                     </li>
                   ))}
                 </ul>
@@ -115,7 +145,7 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
           <Card>
              <CardHeader>
                 <CardTitle className="flex items-center gap-2"><Share2 /> Share a Generic Invite Link</CardTitle>
-                <CardDescription>Best for WhatsApp. Anyone with the link can join the group.</CardDescription>
+                <CardDescription>Anyone with the link can join the group. Good for large groups or when you don't have phone numbers.</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col sm:flex-row items-center justify-between gap-4">
                 <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
@@ -130,7 +160,7 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
           </Card>
           
           <div className="mt-8 flex justify-end">
-             <Button asChild variant="ghost">
+             <Button asChild>
                 <Link href={`/groups/${group.id}`}>
                     Go to Group <ArrowRight className="ml-2 h-4 w-4" />
                 </Link>

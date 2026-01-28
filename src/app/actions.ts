@@ -233,6 +233,43 @@ export async function acceptInvite(token: string) {
     redirect(`/groups/${invite.group_id}?new_member=true`);
 }
 
+export async function declineInvite(token: string) {
+    const supabase = createClient();
+
+    // 1. Find the pending invite
+    const { data: invite, error: inviteError } = await supabase
+        .from('group_members')
+        .select('id, group_id, status')
+        .eq('invite_token', token)
+        .single();
+
+    if (inviteError || !invite) {
+        return { error: 'This invite is invalid or has expired.' };
+    }
+    
+    if (invite.status !== 'pending') {
+        return { error: 'This invite has already been used.' };
+    }
+
+    // 2. Update the status to 'declined'
+    const { error: updateError } = await supabase
+        .from('group_members')
+        .update({
+            status: 'declined',
+            invite_token: null, // Invalidate the token
+        })
+        .eq('id', invite.id);
+
+    if (updateError) {
+        console.error('Error declining invite:', updateError);
+        return { error: 'Could not decline the invite.' };
+    }
+    
+    revalidatePath(`/groups/${invite.group_id}/add-members`);
+    return { success: true };
+}
+
+
 interface AddExpenseValues {
   description: string;
   amount: number;
