@@ -51,7 +51,7 @@ export default function AuthFormContent() {
     setError('');
     setMessage('');
 
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
@@ -64,9 +64,13 @@ export default function AuthFormContent() {
 
     if (error) {
       setError(error.message);
-    } else {
+    } else if (data.user && data.user.identities?.length === 0) {
+      // This is a new user signup
       setMessage('Check your email for the confirmation link!');
       setView('sign-in');
+    } else {
+      // This email is already registered.
+      setError('This email address is already in use. Please sign in.');
     }
     setLoading(false);
   };
