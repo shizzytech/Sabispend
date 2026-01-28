@@ -56,8 +56,8 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
 
   const constructWhatsappLink = (token: string | null) => {
     if (!token) return '';
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
-    const joinUrl = `${baseUrl}/invite/${token}`;
+    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002';
+    const joinUrl = `${baseUrl}/i/${token}`;
     const declineUrl = `${baseUrl}/decline/${token}`;
 
     const message = `👋 Hi!
@@ -199,10 +199,10 @@ No signup needed. Just tap to join.`;
             </CardHeader>
             <CardContent className="flex flex-col sm:flex-row items-center justify-between gap-4">
                 <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
-                    {`${process.env.NEXT_PUBLIC_BASE_URL}/join/${group.invite_code}`}
+                    {`${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}`}
                 </p>
                 <Button variant="outline" asChild className="w-full sm:w-auto flex-shrink-0">
-                    <Link href={`https://wa.me/?text=Join my group "${group.name}" on SabiSpend: ${process.env.NEXT_PUBLIC_BASE_URL}/join/${group.invite_code}`} target="_blank">
+                    <Link href={`https://wa.me/?text=Join my group "${group.name}" on SabiSpend: ${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}`} target="_blank">
                         Share to Community
                     </Link>
                 </Button>
