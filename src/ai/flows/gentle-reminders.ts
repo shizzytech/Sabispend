@@ -27,6 +27,13 @@ const SendReminderOutputSchema = z.object({
 export type SendReminderOutput = z.infer<typeof SendReminderOutputSchema>;
 
 export async function sendReminder(input: SendReminderInput): Promise<SendReminderOutput> {
+  if (input.tone === 'very-gentle') {
+    const message = `Hi ${input.recipientName} 👋🏽
+Just a gentle reminder about ₦${input.amount} for "${input.reason}".
+
+Please pay whenever it’s convenient for you 💛`;
+    return { message };
+  }
   return sendReminderFlow(input);
 }
 
@@ -37,12 +44,12 @@ const prompt = ai.definePrompt({
   output: {schema: SendReminderOutputSchema},
   prompt: `You are a helpful assistant for SabiSpend, an app that helps groups track shared money without stress. Your personality is calm, clear, and respectful.
 
-  Craft a gentle reminder for {{recipientName}} about their pending contribution of ₦{{amount}} for "{{reason}}" in the "{{groupName}}" group, just for clarity.
+  Craft a gentle reminder for {{recipientName}} about their pending contribution of ₦{{amount}} for "{{reason}}" in the "{{groupName}}" group.
 
   The tone of the message must be {{tone}}.
+
   - If 'friendly', be warm and casual, like a friend sending a light reminder.
   - If 'neutral', be polite and straightforward, focused on clarity.
-  - If 'very-gentle', be extra considerate and soft. Use phrases like "No rush," or "When you're ready."
 
   Core Rules (Non-negotiable):
   - Clarity over cleverness: The message must be easy to understand.
@@ -51,7 +58,7 @@ const prompt = ai.definePrompt({
   - Writing Style: Use short, simple sentences. Punctuation should be calm (full stops, not exclamation marks, except for a friendly closing).
   - Start with a simple greeting (e.g., "Hi {{recipientName}},").
   - Keep it concise for SMS/WhatsApp.
-  - End with a calm closing. For 'very-gentle', something like "No wahala at all 💛". For other tones, a simple "Thanks." or "Cheers," is fine.
+  - End with a calm closing. A simple "Thanks." or "Cheers," is fine.
   `,
 });
 
