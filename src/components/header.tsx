@@ -1,3 +1,5 @@
+'use client';
+
 import Link from 'next/link';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
@@ -11,17 +13,56 @@ import {
 import { Button } from '@/components/ui/button';
 import { PlusCircle } from 'lucide-react';
 import { logout } from '@/app/actions';
-import { createClient } from '@/lib/supabase/server';
-import { redirect } from 'next/navigation';
+import { createClient } from '@/lib/supabase/client';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { Skeleton } from '@/components/ui/skeleton';
 
-export default async function Header() {
-  const supabase = createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+export default function Header() {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const router = useRouter();
+
+  useEffect(() => {
+    const getUser = async () => {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      setUser(user);
+      setLoading(false);
+
+      if (!user) {
+        router.replace('/login');
+      }
+    };
+
+    getUser();
+  }, [router]);
+
+  if (loading) {
+    return (
+      <header className="sticky top-0 z-40 w-full border-b bg-background/80 backdrop-blur-sm">
+        <div className="container flex h-16 items-center space-x-4 sm:justify-between sm:space-x-0">
+          <div className="flex gap-6 md:gap-10">
+            <Link href="/dashboard" className="flex items-center space-x-2">
+              <span className="inline-block font-headline text-2xl font-bold">SabiSpend</span>
+            </Link>
+          </div>
+          <div className="flex flex-1 items-center justify-end space-x-4">
+            <nav className="flex items-center space-x-2">
+              <Skeleton className="h-9 w-[118px]" />
+              <Skeleton className="h-9 w-9 rounded-full" />
+            </nav>
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   if (!user) {
-    redirect('/login');
+    return null; // Should be redirected
   }
 
   const displayName = user.user_metadata?.full_name || user.phone || user.email || 'User';
@@ -32,7 +73,7 @@ export default async function Header() {
     if (!name) return 'U';
     const nameParts = name.split(' ');
     if (nameParts.length > 1 && nameParts[0] && nameParts[1]) {
-        return `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase();
+      return `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase();
     }
     // For phone numbers or single names
     return name.replace(/[^a-zA-Z0-9]/g, '').substring(0, 2).toUpperCase() || 'U';
