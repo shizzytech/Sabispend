@@ -41,6 +41,7 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
   const continueAsGuest = searchParams?.continue_as_guest === 'true';
 
   // The layout already called requireUser, but we call it again to get the data.
+  // This is the safe pattern: get the canonical user first.
   const user = await getCurrentUser();
   
   if (!user) {
@@ -55,6 +56,7 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
     redirect('/upgrade');
   }
 
+  // All subsequent queries use the canonical user ID.
   const currentUserId = user.id;
   const currentUserName = user.display_name || 'Friend';
 
