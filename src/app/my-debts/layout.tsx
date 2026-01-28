@@ -1,4 +1,4 @@
-import { requireUser } from '@/lib/auth/require-user';
+import { requireParticipant } from '@/lib/auth/require-user';
 import React from 'react';
 
 export default async function ProtectedLayout({
@@ -6,7 +6,7 @@ export default async function ProtectedLayout({
 }: {
   children: React.ReactNode;
 }) {
-  await requireUser();
+  await requireParticipant();
 
   return <>{children}</>;
 }

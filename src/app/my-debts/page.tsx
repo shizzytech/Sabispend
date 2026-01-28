@@ -5,31 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { FileText } from 'lucide-react';
 import Link from 'next/link';
-import { requireUser } from '@/lib/auth/require-user';
+import { requireParticipant } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
 import MyDebtsPageContent from '@/components/my-debts-page-content';
 
 export default async function MyDebtsPage() {
-    const user = await requireUser();
+    const participant = await requireParticipant();
     const supabase = createClient();
-
-    const { data: participant } = await supabase
-        .from('participants')
-        .select('id')
-        .eq('user_id', user.id)
-        .single();
-    
-    if (!participant) {
-        return (
-            <div className="flex min-h-screen w-full flex-col">
-                <Header />
-                <main className="flex-1 flex items-center justify-center">
-                    <p>Could not find your participant profile.</p>
-                </main>
-            </div>
-        )
-    }
-
     const currentParticipantId = participant.id;
 
     const { data: splits, error } = await supabase

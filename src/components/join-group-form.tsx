@@ -43,12 +43,11 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
         groupId: group.id
     });
 
+    setLoading(false);
     if (result.error) {
-      setLoading(false);
       setError(result.error);
     } else {
-        setLoading(false);
-        setStep('success');
+      setStep('success');
     }
   };
 
@@ -154,7 +153,7 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
         </Card>
         
         <div className="flex flex-col space-y-2 !mt-8">
-            <Button onClick={() => router.push(`/groups/${group.id}`)} size="lg">
+            <Button onClick={() => router.push(`/groups/${group.id}?new_member=true`)} size="lg">
                 View group
             </Button>
             <Button onClick={handleShare} variant="outline">
@@ -214,8 +213,8 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
               So others know it’s you.
             </p>
         </div>
-        <Button type="submit" className="w-full">
-          Join now
+        <Button type="submit" className="w-full" disabled={loading}>
+          {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Join now"}
         </Button>
       </form>
       <p className="text-center text-xs text-muted-foreground">

@@ -11,49 +11,44 @@ import Link from 'next/link';
 import { List } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { requireUser } from '@/lib/auth/require-user';
+import { requireParticipant } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
 
 export default async function HistoryPage() {
-  const user = await requireUser();
+  const participant = await requireParticipant();
   const supabase = createClient();
-
-  // 1. Get participant ID for current user
-  const { data: participant } = await supabase
-    .from('participants')
-    .select('id')
-    .eq('user_id', user.id)
-    .single();
-
-  if (!participant) {
-    return (
-        <div className="flex min-h-screen w-full flex-col">
-        <Header />
-        <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col gap-4 bg-background p-4 md:gap-8 md:p-10">
-            <div className="container mx-auto max-w-4xl">
-                <div className="text-center py-20 border-2 border-dashed rounded-lg">
-                    <h3 className="mt-4 text-lg font-semibold">Profile Not Ready</h3>
-                    <p className="text-muted-foreground mt-2">Your user profile is being set up. Please visit the dashboard first.</p>
-                    <Button asChild className="mt-4">
-                    <Link href="/dashboard">
-                        Go to Dashboard
-                    </Link>
-                    </Button>
-                </div>
-            </div>
-        </main>
-        </div>
-    );
-  }
   const currentParticipantId = participant.id;
 
-  // 2. Get groups the user is a member of
+  // Get groups the user is a member of
   const { data: groupMemberships } = await supabase
     .from('group_members')
     .select('group_id')
     .eq('participant_id', currentParticipantId);
 
-  const groupIds = groupMemberships?.map(gm => gm.group_id) || [];
+  if (!groupMemberships || groupMemberships.length === 0) {
+      // Handle case where user is not in any groups yet.
+       return (
+        <div className="flex min-h-screen w-full flex-col">
+            <Header />
+            <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col gap-4 bg-background p-4 md:gap-8 md:p-10">
+                <div className="container mx-auto max-w-4xl">
+                     <div className="text-center py-20 border-2 border-dashed rounded-lg">
+                        <List className="mx-auto h-12 w-12 text-muted-foreground" />
+                        <h3 className="mt-4 text-lg font-semibold">No History Yet</h3>
+                        <p className="text-muted-foreground mt-2">When you join a group and share expenses, you'll see your history here.</p>
+                        <Button asChild className="mt-4">
+                        <Link href="/dashboard">
+                            Go to Dashboard
+                        </Link>
+                        </Button>
+                    </div>
+                </div>
+            </main>
+        </div>
+      );
+  }
+
+  const groupIds = groupMemberships.map(gm => gm.group_id);
 
   const { data: relevantExpenses, error } = await supabase
       .from('expenses')
@@ -68,7 +63,6 @@ export default async function HistoryPage() {
 
   if (error) {
     console.error('Error fetching history:', error);
-    // You might want to show an error message to the user
   }
 
   return (
@@ -91,6 +85,11 @@ export default async function HistoryPage() {
               {relevantExpenses.map(expense => {
                 const userSplit = expense.expense_splits.find(s => s.participant_id === currentParticipantId);
 
+                // Only show transactions relevant to the user
+                if (!userSplit && expense.paid_by_participant_id !== currentParticipantId) {
+                    return null;
+                }
+
                 return (
                   <Card key={expense.id}>
                     <CardHeader>
@@ -103,7 +102,7 @@ export default async function HistoryPage() {
                         </div>
                         <div className="text-right">
                           <p className="font-bold text-lg">₦{expense.amount.toLocaleString()}</p>
-                           <p className="text-sm text-muted-foreground">Paid by {expense.participants?.display_name || 'Someone'}</p>
+                           <p className="text-sm text-muted-foreground">Paid by {expense.paid_by_participant_id === currentParticipantId ? 'you' : expense.participants?.display_name || 'Someone'}</p>
                         </div>
                       </div>
                     </CardHeader>

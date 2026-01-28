@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
+import { cookies } from 'next/headers';
 
 export async function logout() {
   const supabase = createClient();
@@ -76,6 +77,7 @@ export async function createGroup(values: CreateGroupValues) {
 
 export async function joinGroup(values: { phoneNumber: string, displayName: string, groupId: string }) {
     const supabase = createClient();
+    const cookieStore = cookies();
 
     // 1. Calculate phone hash
     const phoneHash = crypto.createHash('sha256').update(values.phoneNumber).digest('hex');
@@ -94,9 +96,12 @@ export async function joinGroup(values: { phoneNumber: string, displayName: stri
         console.error("Error upserting participant:", participantError);
         return { error: "Could not create or find your profile." };
     }
+    
+    // Set cookie for participant session
+    cookieStore.set('participant_id', participant.id, { path: '/', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
 
     // 3. Check if already a member
-    const { data: existingMember, error: existingMemberError } = await supabase
+    const { data: existingMember } = await supabase
         .from('group_members')
         .select('id')
         .eq('group_id', values.groupId)

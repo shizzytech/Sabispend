@@ -1,12 +1,23 @@
 import Header from "@/components/header";
 import { AddExpenseForm } from "@/components/add-expense-form";
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/auth/require-user";
+import { requireParticipant } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function AddExpensePage({ params }: { params: { groupId: string } }) {
-  await requireUser();
+  const participant = await requireParticipant();
   const supabase = createClient();
+
+  // Membership check
+  const { count: memberCheck } = await supabase
+    .from('group_members')
+    .select('*', { count: 'exact', head: true })
+    .eq('group_id', params.groupId)
+    .eq('participant_id', participant.id);
+
+  if (memberCheck === 0) {
+    notFound();
+  }
 
   const { data: groupData, error } = await supabase
     .from('groups')

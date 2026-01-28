@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import GentleReminderForm from "@/components/gentle-reminder-form";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { requireUser } from "@/lib/auth/require-user";
+import { requireParticipant } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
 
 type Participant = {
@@ -42,19 +42,20 @@ type Expense = {
     participants: Participant | null; // Payer info
 };
 
-export default async function GroupPage({ params }: { params: { groupId: string } }) {
-  const user = await requireUser();
+export default async function GroupPage({ params, searchParams }: { params: { groupId: string }, searchParams?: { [key: string]: string | string[] | undefined } }) {
+  const currentParticipant = await requireParticipant();
   const supabase = createClient();
+  const isNewMember = searchParams?.new_member === 'true';
 
-  const { data: currentUserParticipant } = await supabase
-    .from('participants')
-    .select('id')
-    .eq('user_id', user.id)
-    .single();
+  // Security: Check if current participant is a member of this group
+  const { count: memberCheck } = await supabase
+    .from('group_members')
+    .select('*', { count: 'exact', head: true })
+    .eq('group_id', params.groupId)
+    .eq('participant_id', currentParticipant.id);
 
-  if (!currentUserParticipant) {
-    // This case should be rare if user is on dashboard before, but it's a good safeguard.
-    return notFound();
+  if (memberCheck === 0) {
+    notFound();
   }
 
   const { data: groupData, error: groupError } = await supabase
@@ -94,7 +95,6 @@ export default async function GroupPage({ params }: { params: { groupId: string 
   });
 
   expenses.forEach(expense => {
-    // The person who paid is owed money from others' shares
     expense.expense_splits.forEach(split => {
       if (!split.is_paid) {
         if (split.participant_id !== expense.paid_by_participant_id) {
@@ -110,7 +110,9 @@ export default async function GroupPage({ params }: { params: { groupId: string 
     balance: memberBalances[member.id] || 0,
   }));
 
-  const isOwner = groupData.created_by === user.id;
+  // Check if the current viewer is the group owner
+  const { data: { user } } = await supabase.auth.getUser();
+  const isOwner = user ? groupData.created_by === user.id : false;
 
   const getInitials = (name: string | null) => {
     return name?.split(' ').map(n => n[0]).join('') || 'U';
@@ -121,6 +123,16 @@ export default async function GroupPage({ params }: { params: { groupId: string 
       <Header />
       <main className="flex-1 bg-background p-4 md:p-8">
         <div className="container mx-auto">
+
+         {isNewMember && (
+            <Card className="mb-6 bg-primary/10 border-primary/20 animate-in fade-in">
+                <CardContent className="p-4">
+                    <h3 className="font-semibold text-lg">👋 Hi {(currentParticipant.display_name || 'friend').split(' ')[0]}, welcome!</h3>
+                    <p className="text-sm text-muted-foreground">This group helps everyone keep track of shared expenses without stress.</p>
+                </CardContent>
+            </Card>
+        )}
+
           <div className="flex flex-col md:flex-row items-start gap-6 mb-8">
             <Image src={groupData.icon_url || '/placeholder.png'} alt={groupData.name} width={100} height={100} className="rounded-xl object-cover aspect-square"/>
             <div>
@@ -164,7 +176,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                         <div>
                                           <CardTitle className="text-lg">{expense.description}</CardTitle>
                                           <CardDescription>
-                                            Paid by {payer?.display_name} on {new Date(expense.date).toLocaleDateString()}
+                                            Paid by {payer?.id === currentParticipant.id ? 'you' : payer?.display_name} on {new Date(expense.date).toLocaleDateString()}
                                           </CardDescription>
                                         </div>
                                         <div className="text-right">
@@ -187,14 +199,14 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                                   <AvatarImage src={member.avatar_url || undefined} />
                                                   <AvatarFallback>{getInitials(member.display_name)}</AvatarFallback>
                                                 </Avatar>
-                                                <span>{member.display_name}'s share is ₦{split.amount.toLocaleString()}</span>
+                                                <span>{member.id === currentParticipant.id ? 'Your' : `${member.display_name}'s`} share is ₦{split.amount.toLocaleString()}</span>
                                               </div>
                                               {split.is_paid ? (
                                                 <Badge variant="outline" className="text-primary border-primary/30">Paid</Badge>
                                               ) : (
                                                 <div className="flex items-center gap-2">
                                                     <Badge variant="secondary">Pending</Badge>
-                                                    {isOwner && (
+                                                    {(isOwner || currentParticipant.id === expense.paid_by_participant_id) && (
                                                         <Dialog>
                                                         <DialogTrigger asChild>
                                                             <Button variant="ghost" size="sm"><Handshake className="h-4 w-4 mr-1"/>Send Reminder</Button>
@@ -220,14 +232,20 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                            </div>
                         ) : (
                             <div className="text-center py-10 border-2 border-dashed rounded-lg">
-                                <h3 className="text-lg font-semibold">No expenses here yet</h3>
-                                <p className="text-muted-foreground mb-4">Add the first expense to get things started.</p>
-                                <Button asChild>
-                                    <Link href={`/groups/${groupData.id}/add-expense`}>
-                                        <PlusCircle className="mr-2 h-4 w-4" />
-                                        Add an Expense
-                                    </Link>
-                                </Button>
+                                <h3 className="text-lg font-semibold">No expenses yet.</h3>
+                                {isOwner ? (
+                                   <>
+                                        <p className="text-muted-foreground mb-4">Add the first expense to get things started.</p>
+                                        <Button asChild>
+                                            <Link href={`/groups/${groupData.id}/add-expense`}>
+                                                <PlusCircle className="mr-2 h-4 w-4" />
+                                                Add an Expense
+                                            </Link>
+                                        </Button>
+                                   </>
+                                ) : (
+                                    <p className="text-muted-foreground mb-4">You’ll see updates here when someone adds one.</p>
+                                )}
                             </div>
                         )}
                     </CardContent>
@@ -249,7 +267,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                     <AvatarImage src={member.avatar_url || undefined}/>
                                     <AvatarFallback>{getInitials(member.display_name)}</AvatarFallback>
                                 </Avatar>
-                                <span>{member.display_name}</span>
+                                <span>{member.id === currentParticipant.id ? 'You' : member.display_name}</span>
                                </div>
                                 <span className={`font-medium ${member.balance > 0 ? 'text-primary' : member.balance < 0 ? 'text-amber-600' : 'text-muted-foreground'}`}>
                                     {member.balance > 0 ? `Gets back ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Pending: ₦${Math.abs(member.balance).toLocaleString()}` : 'All clear'}
