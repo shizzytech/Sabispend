@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertCircle, Loader2, Chrome } from 'lucide-react';
+import { AlertCircle, Loader2, Chrome, Mail } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
 export default function AuthFormContent() {
@@ -15,7 +15,7 @@ export default function AuthFormContent() {
   const searchParams = useSearchParams();
   const callbackError = searchParams.get('error');
   
-  const [view, setView] = useState<'sign-in' | 'create-profile'>('sign-in');
+  const [view, setView] = useState<'sign-in' | 'create-profile-options' | 'create-profile-email'>('sign-in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -93,6 +93,128 @@ export default function AuthFormContent() {
     setLoading(false);
   };
 
+  const signInView = (
+    <>
+      <form onSubmit={handleSignIn} className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor="email">Email</Label>
+          <Input 
+            id="email" 
+            type="email" 
+            placeholder="email@example.com" 
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            required
+            disabled={loading}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="password">Password</Label>
+          <Input 
+            id="password" 
+            type="password" 
+            placeholder="••••••••" 
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+            required
+            minLength={6}
+            disabled={loading}
+          />
+        </div>
+        <Button type="submit" disabled={loading} className="w-full">
+          {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          Sign In
+        </Button>
+      </form>
+      <div className="relative">
+        <div className="absolute inset-0 flex items-center">
+          <span className="w-full border-t" />
+        </div>
+        <div className="relative flex justify-center text-xs uppercase">
+          <span className="bg-background px-2 text-muted-foreground">
+            Or continue with
+          </span>
+        </div>
+      </div>
+      <Button onClick={handleGoogleLogin} disabled={loading} className="w-full" variant="outline">
+        {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Chrome className="mr-2 h-4 w-4" />}
+        Continue with Google
+      </Button>
+    </>
+  );
+
+  const createProfileOptionsView = (
+     <div className="space-y-4">
+        <div className="relative">
+            <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t" />
+            </div>
+            <div className="relative flex justify-center text-xs uppercase">
+                <span className="bg-background px-2 text-muted-foreground">
+                    Create account in one tap
+                </span>
+            </div>
+        </div>
+        <Button onClick={handleGoogleLogin} disabled={loading} className="w-full" variant="outline">
+            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Chrome className="mr-2 h-4 w-4" />}
+            Continue with Google
+        </Button>
+        <Button onClick={() => setView('create-profile-email')} disabled={loading} className="w-full" variant="outline">
+            <Mail className="mr-2 h-4 w-4" />
+            Continue with Email
+        </Button>
+        <p className="text-center text-xs text-muted-foreground pt-2">
+            No OTP. No phone charges.<br/>Just quick access.
+        </p>
+    </div>
+  );
+  
+  const createProfileEmailView = (
+    <form onSubmit={handleSignUp} className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor="email">Email</Label>
+        <Input 
+          id="email" 
+          type="email" 
+          placeholder="email@example.com" 
+          value={email}
+          onChange={e => setEmail(e.target.value)}
+          required
+          disabled={loading}
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="password">Password</Label>
+        <Input 
+          id="password" 
+          type="password" 
+          placeholder="••••••••" 
+          value={password}
+          onChange={e => setPassword(e.target.value)}
+          required
+          minLength={6}
+          disabled={loading}
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="phone">Phone Number</Label>
+        <Input 
+          id="phone" 
+          type="tel" 
+          placeholder="+234 801 234 5678" 
+          value={phoneNumber}
+          onChange={e => setPhoneNumber(e.target.value)}
+          required
+          disabled={loading}
+        />
+      </div>
+      <Button type="submit" disabled={loading} className="w-full">
+        {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        Create Profile
+      </Button>
+    </form>
+  );
+
   return (
     <div className="w-full max-w-sm space-y-6">
       <div className="text-center">
@@ -119,85 +241,14 @@ export default function AuthFormContent() {
         </Alert>
       )}
 
-      <form onSubmit={view === 'sign-in' ? handleSignIn : handleSignUp} className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="email">Email</Label>
-          <Input 
-            id="email" 
-            type="email" 
-            placeholder="email@example.com" 
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            required
-            disabled={loading}
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="password">Password</Label>
-          <Input 
-            id="password" 
-            type="password" 
-            placeholder="••••••••" 
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            required
-            minLength={6}
-            disabled={loading}
-          />
-        </div>
-        
-        {view === 'create-profile' && (
-          <div className="space-y-2">
-            <Label htmlFor="phone">Phone Number</Label>
-            <Input 
-              id="phone" 
-              type="tel" 
-              placeholder="+234 801 234 5678" 
-              value={phoneNumber}
-              onChange={e => setPhoneNumber(e.target.value)}
-              required
-              disabled={loading}
-            />
-          </div>
-        )}
-        
-        {view === 'sign-in' ? (
-          <Button type="submit" disabled={loading} className="w-full">
-            {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Sign In
-          </Button>
-        ) : (
-          <Button type="submit" disabled={loading} className="w-full">
-            {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Create Profile
-          </Button>
-        )}
-      </form>
-      
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t" />
-        </div>
-        <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-background px-2 text-muted-foreground">
-            Or continue with
-          </span>
-        </div>
-      </div>
-
-      <Button onClick={handleGoogleLogin} disabled={loading} className="w-full" variant="outline">
-        {loading ? (
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        ) : (
-          <Chrome className="mr-2 h-4 w-4" />
-        )}
-        Google
-      </Button>
+      {view === 'sign-in' && signInView}
+      {view === 'create-profile-options' && createProfileOptionsView}
+      {view === 'create-profile-email' && createProfileEmailView}
 
       {view === 'sign-in' ? (
         <p className="px-8 text-center text-sm text-muted-foreground">
           Don't have a profile?{' '}
-          <button onClick={() => { setView('create-profile'); setError(''); setMessage(''); }} className="underline hover:text-primary disabled:cursor-not-allowed" disabled={loading}>
+          <button onClick={() => { setView('create-profile-options'); setError(''); setMessage(''); }} className="underline hover:text-primary disabled:cursor-not-allowed" disabled={loading}>
             Create one
           </button>
         </p>
