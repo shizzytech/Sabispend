@@ -9,56 +9,147 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
-import { groups, getBalances, currentUser, users } from '@/lib/data';
 import Image from 'next/image';
 import { ArrowDownLeft, ArrowUpRight, PlusCircle, ArrowRight } from 'lucide-react';
+import { createClient } from '@/lib/supabase/server';
+import { redirect } from 'next/navigation';
+import type { Group, Expense, ExpenseSplit } from '@/lib/definitions';
 
 export default async function Dashboard() {
-  /*
   const supabase = createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (!user) {
+    // This should be handled by middleware, but as a fallback
     redirect('/login');
   }
-  */
 
-  // Mock data for current user
-  const currentUserId = currentUser.id;
-  const balance = getBalances(currentUserId);
-  const userGroups = groups.filter(g => g.members.some(m => m.id === currentUserId));
+  // Get the participant record for the current authenticated user
+  const { data: participant } = await supabase
+    .from('participants')
+    .select('id, display_name')
+    .eq('user_id', user.id)
+    .single();
+  
+  if (!participant) {
+    return (
+        <div className="flex min-h-screen w-full flex-col">
+            <Header />
+            <main className="flex-1 flex items-center justify-center p-4">
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Profile Not Found</CardTitle>
+                        <CardDescription>We couldn't find your participant profile. Please try logging out and back in.</CardDescription>
+                    </CardHeader>
+                </Card>
+            </main>
+        </div>
+    )
+  }
+
+  const currentParticipantId = participant.id;
+  const currentUserName = participant.display_name || 'Friend';
+
+  // Fetch groups the user is a member of
+  const { data: groupMemberships } = await supabase
+    .from('group_members')
+    .select('group_id')
+    .eq('participant_id', currentParticipantId);
+
+  const groupIds = groupMemberships?.map(gm => gm.group_id) || [];
+  
+  let userGroups: (Group & { member_count: number, expense_count: number })[] = [];
+  let allExpenses: (Expense & { splits: ExpenseSplit[] })[] = [];
+
+  if (groupIds.length > 0) {
+    const { data: groupsData } = await supabase
+        .from('groups')
+        .select(`
+            *,
+            group_members(count),
+            expenses(count)
+        `)
+        .in('id', groupIds);
+    
+    userGroups = groupsData?.map(g => ({
+        ...g,
+        id: g.id,
+        name: g.name,
+        iconUrl: g.icon_url || '',
+        type: 'custom',
+        members: [],
+        expenses: [],
+        creatorId: g.created_by,
+        inviteCode: g.invite_code || '',
+        member_count: (g.group_members[0] as any)?.count || 0,
+        expense_count: (g.expenses[0] as any)?.count || 0,
+    })) || [];
+
+    const { data: expensesData } = await supabase
+        .from('expenses')
+        .select('*, expense_splits(*)')
+        .in('group_id', groupIds);
+    allExpenses = expensesData as any || [];
+  }
+
+  // Calculate Balances
+  let owed = 0; // Amount others owe the current user
+  let owes = 0; // Amount the current user owes others
+
+  allExpenses.forEach(expense => {
+    // If the current user paid, they get back from others
+    if (expense.paid_by_participant_id === currentParticipantId) {
+      expense.expense_splits.forEach(split => {
+        if (split.participant_id !== currentParticipantId && !split.is_paid) {
+          owed += split.amount;
+        }
+      });
+    }
+
+    // Check splits where the current user is a participant and has a pending share
+    const userSplit = expense.expense_splits.find(split => split.participant_id === currentParticipantId);
+    if (userSplit && expense.paid_by_participant_id !== currentParticipantId && !userSplit.is_paid) {
+      owes += userSplit.amount;
+    }
+  });
+
+  const balance = {
+    owed,
+    owes,
+    net: owed - owes,
+  };
+
 
   // Find who owes you and whom you owe from all expenses
+  const { data: allParticipants } = await supabase.from('participants').select('id, display_name');
+  const participantMap = new Map(allParticipants?.map(p => [p.id, p.display_name]));
+
   const pendingItems = {
     getsBack: [] as { from: string, amount: number, for: string, group: string }[],
     shares: [] as { to: string, amount: number, for: string, group: string }[],
   }
 
-  groups.forEach(group => {
-    group.expenses.forEach(expense => {
-      // If current user paid, others owe them
-      if (expense.paidBy === currentUserId) {
-        expense.splits.forEach(split => {
-          if (split.userId !== currentUserId && !split.isPaid) {
-            const member = users.find(u => u.id === split.userId);
-            if(member) {
-              pendingItems.getsBack.push({ from: member.name, amount: split.amount, for: expense.description, group: group.name });
-            }
-          }
-        });
-      }
-      // If someone else paid and current user is in split
-      const userSplit = expense.splits.find(s => s.userId === currentUserId);
-      if (userSplit && expense.paidBy !== currentUserId && !userSplit.isPaid) {
-        const payer = users.find(u => u.id === expense.paidBy);
-        if(payer) {
-          pendingItems.shares.push({ to: payer.name, amount: userSplit.amount, for: expense.description, group: group.name });
+  allExpenses.forEach(expense => {
+    const groupName = userGroups.find(g => g.id === expense.group_id)?.name || 'a group';
+    // If current user paid, others owe them
+    if (expense.paid_by_participant_id === currentParticipantId) {
+      expense.expense_splits.forEach(split => {
+        if (split.participant_id !== currentParticipantId && !split.is_paid) {
+          const memberName = participantMap.get(split.participant_id) || 'Someone';
+          pendingItems.getsBack.push({ from: memberName, amount: split.amount, for: expense.description, group: groupName });
         }
-      }
-    });
+      });
+    }
+    // If someone else paid and current user is in split
+    const userSplit = expense.expense_splits.find(s => s.participant_id === currentParticipantId);
+    if (userSplit && expense.paid_by_participant_id !== currentParticipantId && !userSplit.is_paid) {
+      const payerName = participantMap.get(expense.paid_by_participant_id) || 'Someone';
+      pendingItems.shares.push({ to: payerName, amount: userSplit.amount, for: expense.description, group: groupName });
+    }
   });
+
 
   return (
     <div className="flex min-h-screen w-full flex-col">
@@ -67,7 +158,7 @@ export default async function Dashboard() {
         <div className="container mx-auto">
           <div className="mb-8">
             <h1 className="font-headline text-3xl md:text-4xl">
-              Hello, {currentUser.name.split(' ')[0] || 'Friend'}!
+              Hello, {currentUserName.split(' ')[0] || 'Friend'}!
             </h1>
             <p className="text-muted-foreground">Here’s a summary of your activity, to keep things clear.</p>
           </div>
@@ -189,12 +280,12 @@ export default async function Dashboard() {
                         />
                         <div>
                           <CardTitle className="font-headline">{group.name}</CardTitle>
-                          <CardDescription>{group.members.length} members</CardDescription>
+                          <CardDescription>{group.member_count} members</CardDescription>
                         </div>
                       </CardHeader>
                       <CardContent className="flex-grow">
                         <p className="text-sm text-muted-foreground">
-                          {group.expenses.length} expenses tracked.
+                          {group.expense_count} expenses tracked.
                         </p>
                       </CardContent>
                     </Card>
