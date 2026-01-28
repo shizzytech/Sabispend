@@ -1,15 +1,17 @@
-# Ajo Pal Database Schema (OTP-Free Design)
+# Ajo Pal Database Schema & System Design (OTP-Free)
 
-This document outlines the database schema for the Ajo Pal application, designed for an OTP-free, deep-link-based invitation system.
+This document outlines the database schema and system architecture for the Ajo Pal application, designed for an OTP-free, deep-link-based invitation system.
 
-## Core Principle
+## Core Principles
 
-- **Group Creator**: A fully authenticated user.
-- **Group Members**: Lightweight "participant" identities, identified by a hashed phone number, who do not need a full account to join or participate.
+- **Group Creator**: A fully authenticated user who signs in (e.g., via email/Google). They have full permissions over the groups they create.
+- **Group Members**: Lightweight "participant" identities, created automatically when they join via an invite link. They do not need a full account to participate.
+- **Identifier**: A participant's phone number is used as their unique identifier, but it is never stored directly. Instead, a deterministic hash of the phone number is used.
+- **No Friction for Members**: No OTP, no passwords, and no traditional sign-up process for members.
 
 ---
 
-## Tables
+## Data Model (Tables)
 
 ### 1. `users` (Managed by Auth Provider, e.g., Supabase Auth)
 
@@ -117,3 +119,37 @@ Logs reminders sent for pending expense shares.
 | `channel` | `text` | `NOT NULL` | How the reminder was sent ('WhatsApp', 'SabiSpend'). |
 | `tone` | `text` | `NOT NULL` | The tone of the message sent. |
 | `sent_at` | `timestamptz`| `DEFAULT now()` | Timestamp when the reminder was sent. |
+
+---
+
+## User Flows & Logic
+
+### Invite Link Design
+
+- **Format**: `https://yourapp.com/join/{invite_code}`
+- **Function**: The `invite_code` is a short, unique identifier that maps directly to the `groups.invite_code` column. It's designed to be easily shared via messaging apps like WhatsApp.
+
+### Member (Participant) Join Flow
+
+1.  **Click Invite Link**: User clicks a link like `https://yourapp.com/join/ABX92K`. The app opens and validates the code.
+2.  **Enter Details**: The UI shows a page to join the group, asking for a **phone number** and an optional display name. There is no password or OTP step.
+3.  **Backend Creates Identity**: On submission, the backend performs an atomic transaction:
+    - It calculates the `phone_hash` from the provided phone number.
+    - It searches the `participants` table for an existing record with that hash.
+    - If a participant does **not** exist, it creates a new one.
+    - It then checks if the participant is already a member of the target group.
+    - If not, it creates a new entry in the `group_members` table, linking the `participant_id` and `group_id`.
+4.  **Local Session**: The app stores the `participant_id` in the user's local device storage. This ID acts as their session, allowing them to view balances, upload proof, and see history without logging in again.
+
+### Auto Sign-In for Returning Participants
+
+This is the key to the seamless, OTP-free experience.
+
+- **How it works**: If a person who has previously joined a group re-opens the app or clicks another invite link and enters the same phone number, the system uses the `phone_hash` to find their existing identity.
+- **The Logic**: `same phone number -> same phone_hash -> same participant_id`
+- **The Result**: The user is automatically reconnected to their profile, instantly seeing all groups they belong to, their balances, and their entire transaction history. This happens without any explicit "sign-in" action from the user.
+
+### Owner vs. Member Permissions
+
+- **Owner**: A fully authenticated user who has an entry in the `auth.users` table and is linked to a participant record. They can create groups, manage members, send reminders, and edit expenses.
+- **Member**: A lightweight participant identity tied only to a `phone_hash`. Their permissions are limited to actions within the groups they are part of, such as viewing expenses and uploading payment proof.
