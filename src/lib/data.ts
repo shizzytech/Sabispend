@@ -108,11 +108,11 @@ export const groups: Group[] = [
 
 // Calculate balances
 export function getBalances(userId: string): Balance {
-  let owed = 0; // Amount others owe the current user
-  let owes = 0; // Amount the current user owes others
+  let owed = 0; // Amount others have pending to the current user
+  let owes = 0; // Amount the current user has pending to others
 
   expenses.forEach(expense => {
-    // If the current user paid, they are owed by others
+    // If the current user paid, they get back from others
     if (expense.paidBy === userId) {
       expense.splits.forEach(split => {
         if (split.userId !== userId && !split.isPaid) {
@@ -121,7 +121,7 @@ export function getBalances(userId: string): Balance {
       });
     }
 
-    // Check splits where the current user is a participant and owes money
+    // Check splits where the current user is a participant and has a pending share
     const userSplit = expense.splits.find(split => split.userId === userId);
     if (userSplit && expense.paidBy !== userId && !userSplit.isPaid) {
       owes += userSplit.amount;
