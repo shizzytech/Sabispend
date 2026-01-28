@@ -53,12 +53,12 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
     setIsLoading(true);
     setGeneratedMessage('');
 
-    const debtAmount = expense.expense_splits.find(s => s.participant_id === recipient.id)?.amount || 0;
+    const shareAmount = expense.expense_splits.find(s => s.participant_id === recipient.id)?.amount || 0;
     const recipientName = recipient.display_name?.split(' ')[0] || 'Friend';
 
     const input: SendReminderInput = {
       recipientName: recipientName,
-      amount: debtAmount,
+      amount: shareAmount,
       reason: expense.description,
       groupName: groupName,
       tone: data.tone,
@@ -87,7 +87,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
       });
   }
   
-  const debtAmount = expense.expense_splits.find(s => s.participant_id === recipient.id)?.amount || 0;
+  const shareAmount = expense.expense_splits.find(s => s.participant_id === recipient.id)?.amount || 0;
 
   return (
     <div className="space-y-6">
@@ -103,7 +103,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
               <div className="text-sm p-4 bg-accent/10 rounded-lg border">
                 <p><strong>To:</strong> {recipient.display_name}</p>
-                <p><strong>Amount:</strong> ₦{debtAmount.toLocaleString()}</p>
+                <p><strong>Amount:</strong> ₦{shareAmount.toLocaleString()}</p>
                 <p><strong>For:</strong> {expense.description} ({groupName})</p>
               </div>
 

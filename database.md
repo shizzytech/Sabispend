@@ -62,6 +62,7 @@ Maps participants to the groups they are part of. Includes pending invitations.
 | `role` | `text` | `NOT NULL`, `CHECK (role IN ('owner', 'member'))` | The role of the participant in the group. |
 | `status` | `text` | `NOT NULL`, `DEFAULT 'pending'`, `CHECK (status IN ('pending', 'joined', 'declined'))` | The status of the membership or invitation. |
 | `invite_token` | `text` | `UNIQUE` | **Nullable.** A unique token for pending invites. |
+| `invite_expires_at` | `timestamptz`| | **Nullable.** Timestamp when the invite token expires. |
 | `invited_by` | `uuid` | `REFERENCES participants(id)` | **Nullable.** The participant who sent the invite. |
 | `joined_at` | `timestamptz`| | Timestamp when the participant joined the group. |
 | **UNIQUE** (`group_id`, `participant_id`) |

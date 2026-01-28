@@ -11,6 +11,7 @@ export default async function DeclineInvitePage({ params }: { params: { token: s
     .from('group_members')
     .select(`
         status,
+        invite_expires_at,
         groups (id, name),
         participants!group_members_invited_by_fkey (display_name)
     `)
@@ -22,11 +23,11 @@ export default async function DeclineInvitePage({ params }: { params: { token: s
         <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
             <Card className="w-full max-w-sm">
                 <CardHeader>
-                    <CardTitle>Invalid Invite Link</CardTitle>
+                    <CardTitle>This link doesn’t look right</CardTitle>
                 </CardHeader>
                 <CardContent>
                     <p className="text-muted-foreground">
-                        This invite link isn’t valid anymore. Ask the group owner for a new one.
+                        It may be broken or already used. Ask the person who invited you to resend it.
                     </p>
                     <Button asChild className="mt-6 w-full">
                         <Link href="/">Go to Homepage</Link>
@@ -37,12 +38,30 @@ export default async function DeclineInvitePage({ params }: { params: { token: s
     );
   }
   
+  if (invite.invite_expires_at && new Date(invite.invite_expires_at) < new Date()) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
+            <Card className="w-full max-w-sm">
+                <CardHeader>
+                    <CardTitle>This invite has expired</CardTitle>
+                </CardHeader>
+                <CardContent>
+                    <p className="text-muted-foreground">
+                        The invite link for {invite.groups.name} is no longer active.
+                    </p>
+                    <p className="text-sm mt-4">Ask the group admin to resend a new invite.</p>
+                </CardContent>
+            </Card>
+        </div>
+      );
+  }
+  
   if (invite.status !== 'pending') {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
             <Card className="w-full max-w-sm">
                 <CardHeader>
-                    <CardTitle>Invite Already Used</CardTitle>
+                    <CardTitle>This invite has already been used</CardTitle>
                 </CardHeader>
                 <CardContent>
                     <p className="text-muted-foreground">

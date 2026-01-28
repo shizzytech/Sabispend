@@ -131,6 +131,9 @@ export async function inviteMember(formData: FormData) {
 
     // 3. Create a pending invitation
     const inviteToken = crypto.randomBytes(16).toString('hex');
+    const expires = new Date();
+    expires.setDate(expires.getDate() + 7); // Token expires in 7 days
+
     const { error: inviteError } = await supabase
         .from('group_members')
         .insert({
@@ -140,6 +143,7 @@ export async function inviteMember(formData: FormData) {
             status: 'pending',
             invite_token: inviteToken,
             invited_by: inviter.id,
+            invite_expires_at: expires.toISOString(),
         });
 
     if (inviteError) {

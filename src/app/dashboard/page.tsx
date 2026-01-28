@@ -124,15 +124,15 @@ export default async function Dashboard() {
   }
 
   // Calculate Balances
-  let owed = 0; // Amount others owe the current user
-  let owes = 0; // Amount the current user owes others
+  let getsBack = 0; // Amount others owe the current user
+  let pendingSharesTotal = 0; // Amount the current user owes others
 
   allExpenses.forEach(expense => {
     // If the current user paid, they get back from others
     if (expense.paid_by_participant_id === currentParticipantId) {
       expense.expense_splits.forEach(split => {
         if (split.participant_id !== currentParticipantId && !split.is_paid) {
-          owed += split.amount;
+          getsBack += split.amount;
         }
       });
     }
@@ -140,14 +140,14 @@ export default async function Dashboard() {
     // Check splits where the current user is a participant and has a pending share
     const userSplit = expense.expense_splits.find(split => split.participant_id === currentParticipantId);
     if (userSplit && expense.paid_by_participant_id !== currentParticipantId && !userSplit.is_paid) {
-      owes += userSplit.amount;
+      pendingSharesTotal += userSplit.amount;
     }
   });
 
   const balance = {
-    owed,
-    owes,
-    net: owed - owes,
+    getsBack,
+    pending: pendingSharesTotal,
+    net: getsBack - pendingSharesTotal,
   };
 
 
@@ -202,7 +202,7 @@ export default async function Dashboard() {
               </CardHeader>
               <CardContent>
                 <p className="text-3xl font-bold text-primary">
-                  ₦{balance.owed.toLocaleString()}
+                  ₦{balance.getsBack.toLocaleString()}
                 </p>
               </CardContent>
             </Card>
@@ -215,7 +215,7 @@ export default async function Dashboard() {
               </CardHeader>
               <CardContent>
                 <p className="text-3xl font-bold text-accent-foreground">
-                  ₦{balance.owes.toLocaleString()}
+                  ₦{balance.pending.toLocaleString()}
                 </p>
               </CardContent>
             </Card>
