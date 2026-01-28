@@ -47,7 +47,7 @@ Stores information about each expense-sharing group.
 | `id` | `uuid` | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier for the group. |
 | `name` | `text` | `NOT NULL` | Name of the group. |
 | `icon_url` | `text` | | URL for the group's icon. |
-| `created_by` | `uuid` | `NOT NULL`, `REFERENCES auth.users(id)` | The authenticated user (`id` from `auth.users` table) who created the group. |
+| `owner_id` | `uuid` | `NOT NULL`, `REFERENCES users(id)` | The user from the `users` table who created and owns the group. This user must be a fully authenticated user. |
 | `created_at`| `timestamptz` | `DEFAULT now()` | Timestamp when the group was created. |
 
 ### 4. `invites`
