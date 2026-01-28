@@ -7,8 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AlertCircle } from 'lucide-react';
-import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
 
 export default function AuthForm() {
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -17,32 +17,46 @@ export default function AuthForm() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  const supabase = createClient();
 
   const handleSendOtp = async () => {
-    // Basic validation
     if (!phoneNumber.startsWith('+234') || phoneNumber.length < 14) {
       setError('Please enter a valid Nigerian phone number starting with +234, e.g., +234 801 234 5678.');
       return;
     }
     setLoading(true);
     setError(null);
-    // Mock sending OTP
-    console.log(`Sending OTP to ${phoneNumber}`);
-    setTimeout(() => {
+
+    const { error } = await supabase.auth.signInWithOtp({
+      phone: phoneNumber,
+    });
+
+    if (error) {
+      setError(error.message);
+      setLoading(false);
+    } else {
       setOtpSent(true);
       setLoading(false);
-    }, 1000);
+    }
   };
 
   const handleVerifyOtp = async () => {
     setLoading(true);
     setError(null);
-    // Mock verifying OTP
-    console.log(`Verifying OTP ${otp}`);
-    setTimeout(() => {
-      // On successful verification, redirect
+
+    const { error } = await supabase.auth.verifyOtp({
+      phone: phoneNumber,
+      token: otp,
+      type: 'sms',
+    });
+
+    if (error) {
+      setError(error.message);
+      setLoading(false);
+    } else {
       router.push('/dashboard');
-    }, 1000);
+      router.refresh(); // to ensure server-side components re-render with the new session
+    }
   };
 
   return (
@@ -110,20 +124,6 @@ export default function AuthForm() {
             </p>
         </div>
       )}
-
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t" />
-        </div>
-        <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-background px-2 text-muted-foreground">Or</span>
-        </div>
-      </div>
-      
-      <Button variant="outline" className="w-full" asChild>
-        <Link href="/dashboard">Use a demo account</Link>
-      </Button>
-      
     </div>
   );
 }

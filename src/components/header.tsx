@@ -10,30 +10,32 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { PlusCircle } from 'lucide-react';
-import { currentUser } from '@/lib/data';
 import { logout } from '@/app/actions';
+import { createClient } from '@/lib/supabase/server';
+import { redirect } from 'next/navigation';
 
-export default function Header() {
-  /*
+export default async function Header() {
   const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
   if (!user) {
     redirect('/login');
   }
-  */
-  
-  // MOCK USER since auth is bypassed
-  const user = {
-      email: currentUser.email,
-      user_metadata: {
-          full_name: currentUser.name,
-          avatar_url: currentUser.avatarUrl
-      }
-  }
 
-  const getInitials = (email: string) => {
-    return email?.charAt(0).toUpperCase() || 'U';
+  const displayName = user.user_metadata?.full_name || user.phone || user.email || 'User';
+  const displayEmail = user.email || user.phone;
+  const avatarUrl = user.user_metadata?.avatar_url;
+
+  const getInitials = (name: string) => {
+    if (!name) return 'U';
+    const nameParts = name.split(' ');
+    if (nameParts.length > 1 && nameParts[0] && nameParts[1]) {
+        return `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase();
+    }
+    // For phone numbers or single names
+    return name.replace(/[^a-zA-Z0-9]/g, '').substring(0, 2).toUpperCase() || 'U';
   };
 
   return (
@@ -56,8 +58,8 @@ export default function Header() {
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="relative h-8 w-8 rounded-full">
                   <Avatar className="h-9 w-9">
-                    <AvatarImage src={user.user_metadata.avatar_url} alt={user.email || ''} />
-                    <AvatarFallback>{getInitials(user.email || 'A')}</AvatarFallback>
+                    <AvatarImage src={avatarUrl} alt={displayName} />
+                    <AvatarFallback>{getInitials(displayName)}</AvatarFallback>
                   </Avatar>
                 </Button>
               </DropdownMenuTrigger>
@@ -65,10 +67,10 @@ export default function Header() {
                 <DropdownMenuLabel className="font-normal">
                   <div className="flex flex-col space-y-1">
                     <p className="text-sm font-medium leading-none">
-                      {user.user_metadata.full_name || user.email}
+                      {displayName}
                     </p>
                     <p className="text-xs leading-none text-muted-foreground">
-                      {user.email}
+                      {displayEmail}
                     </p>
                   </div>
                 </DropdownMenuLabel>
