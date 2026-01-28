@@ -57,7 +57,7 @@ export default function AddMembersPage({ params }: { params: { groupId: string }
             </CardHeader>
             <CardContent className="flex flex-col sm:flex-row items-center justify-between gap-4">
                 <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
-                    https://sabispend.app/join/{group.id}
+                    https://sabispend.app/join/{group.inviteCode}
                 </p>
                 <Button variant="outline" className="w-full sm:w-auto flex-shrink-0">
                     Share on WhatsApp

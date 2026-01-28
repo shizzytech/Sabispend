@@ -4,23 +4,23 @@ This document outlines the database schema for the Ajo Pal application, designed
 
 ## Core Principle
 
-- **Group Creator**: A fully authenticated user via Supabase Auth.
+- **Group Creator**: A fully authenticated user.
 - **Group Members**: Lightweight "participant" identities, identified by a hashed phone number, who do not need a full account to join or participate.
 
 ---
 
 ## Tables
 
-### 1. `users` (Supabase Auth)
+### 1. `users` (Managed by Auth Provider, e.g., Supabase Auth)
 
-This table represents the `auth.users` table provided by Supabase. It stores information for fully authenticated users (i.e., group creators).
+This table represents the authenticated users. In an OTP-less system for members, only group creators would typically have an entry here.
 
 | Column | Type | Description |
 |---|---|---|
-| `id` | `uuid` | **Primary Key.** Unique identifier from Supabase Auth. |
+| `id` | `uuid` | **Primary Key.** Unique identifier from the auth provider. |
 | `email` | `varchar` | User's email address. |
 | `phone` | `varchar` | User's phone number. |
-| ... | ... | Other metadata provided by Supabase Auth. |
+| ... | ... | Other metadata provided by the auth provider. |
 
 ### 2. `participants`
 
@@ -31,7 +31,7 @@ Stores a privacy-safe record for every individual in the system, whether they ar
 | `id` | `uuid` | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier for the participant. |
 | `phone_hash` | `text` | `UNIQUE`, `NOT NULL` | **Deterministic SHA-256 hash** of the participant's phone number (e.g., `sha256('+2348012345678')`). Prevents storing raw phone numbers. |
 | `display_name`| `text` | | The participant's name, provided when they join a group. |
-| `user_id` | `uuid` | `REFERENCES users(id)`, `UNIQUE` | **Nullable.** Links to the `auth.users` table if the participant decides to create a full account. |
+| `user_id` | `uuid` | `REFERENCES users(id)`, `UNIQUE` | **Nullable.** Links to the `users` table if the participant creates a full account. |
 | `avatar_url`| `text` | | URL for the participant's profile picture. |
 | `created_at`| `timestamptz` | `DEFAULT now()` | Timestamp when the participant was first created. |
 
@@ -44,7 +44,7 @@ Stores information about each expense-sharing group.
 | `id` | `uuid` | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier for the group. |
 | `name` | `text` | `NOT NULL` | Name of the group. |
 | `icon_url` | `text` | | URL for the group's icon. |
-| `created_by` | `uuid` | `NOT NULL`, `REFERENCES users(id)` | The authenticated user (`auth.users.id`) who created the group. |
+| `created_by` | `uuid` | `NOT NULL`, `REFERENCES users(id)` | The authenticated user (`id` from `users` table) who created the group. |
 | `invite_code` | `text` | `UNIQUE`, `NOT NULL` | A short, unique code used to generate the `https://yourapp.com/join/{invite_code}` link. |
 | `created_at`| `timestamptz` | `DEFAULT now()` | Timestamp when the group was created. |
 
@@ -54,11 +54,12 @@ Maps participants to the groups they are part of.
 
 | Column | Type | Constraints | Description |
 |---|---|---|---|
-| `group_id` | `uuid` | `REFERENCES groups(id) ON DELETE CASCADE` | Foreign key to the `groups` table. |
-| `participant_id` | `uuid` | `REFERENCES participants(id) ON DELETE CASCADE` | Foreign key to the `participants` table. |
+| `id` | `uuid` | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier for the membership record. |
+| `group_id` | `uuid` | `NOT NULL`, `REFERENCES groups(id) ON DELETE CASCADE` | Foreign key to the `groups` table. |
+| `participant_id` | `uuid` | `NOT NULL`, `REFERENCES participants(id) ON DELETE CASCADE` | Foreign key to the `participants` table. |
 | `role` | `text` | `NOT NULL`, `CHECK (role IN ('owner', 'member'))` | The role of the participant in the group. |
 | `joined_at` | `timestamptz` | `DEFAULT now()` | Timestamp when the participant joined the group. |
-| **PRIMARY KEY** (`group_id`, `participant_id`) |
+| **UNIQUE** (`group_id`, `participant_id`) |
 
 ### 5. `expenses`
 

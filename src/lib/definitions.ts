@@ -39,6 +39,7 @@ export type Group = {
   members: Member[];
   expenses: Expense[];
   creatorId: string;
+  inviteCode: string;
 };
 
 export type AppUser = SupabaseUser;

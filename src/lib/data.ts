@@ -83,6 +83,7 @@ export const groups: Group[] = [
     iconUrl: PlaceHolderImages.find(img => img.id === 'group-icon-6')?.imageUrl || '',
     creatorId: 'user-1',
     type: 'house',
+    inviteCode: 'ABX92K',
     members: users.map(u => ({ ...u, balance: 0 })),
     expenses: expenses.filter(e => e.groupId === 'group-1'),
   },
@@ -92,6 +93,7 @@ export const groups: Group[] = [
     iconUrl: PlaceHolderImages.find(img => img.id === 'group-icon-4')?.imageUrl || '',
     creatorId: 'user-2',
     type: 'event',
+    inviteCode: 'CDY34L',
     members: [users[1], users[3]].map(u => ({ ...u, balance: 0 })),
     expenses: expenses.filter(e => e.groupId === 'group-2'),
   },
@@ -101,6 +103,7 @@ export const groups: Group[] = [
     iconUrl: PlaceHolderImages.find(img => img.id === 'group-icon-5')?.imageUrl || '',
     creatorId: 'user-1',
     type: 'friends',
+    inviteCode: 'EFZ56M',
     members: [users[0], users[1], users[2]].map(u => ({ ...u, balance: 0 })),
     expenses: [],
   },
@@ -163,4 +166,8 @@ export const getGroupById = (id: string): Group | undefined => {
     });
 
     return { ...group, members: membersWithBalances };
+}
+
+export const getGroupByInviteCode = (inviteCode: string): Group | undefined => {
+    return groups.find(g => g.inviteCode === inviteCode);
 }
