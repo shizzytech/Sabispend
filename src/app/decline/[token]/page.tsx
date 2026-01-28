@@ -18,7 +18,7 @@ export default async function DeclineInvitePage({ params }: { params: { token: s
           <p className="text-muted-foreground">
             {result.error
               ? result.error
-              : `You have successfully declined the invitation to join the group. No further action is needed.`}
+              : `👍 No worries. You won’t receive messages from this group again.`}
           </p>
           <Button asChild className="mt-6 w-full">
             <Link href="/">Go to Homepage</Link>
