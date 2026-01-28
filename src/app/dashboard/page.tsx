@@ -12,19 +12,12 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowDownLeft, ArrowUpRight, PlusCircle, ArrowRight } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
-import { redirect } from 'next/navigation';
 import type { Group, Expense, ExpenseSplit } from '@/lib/definitions';
+import { requireUser } from '@/lib/auth/require-user';
 
 export default async function Dashboard() {
+  const user = await requireUser();
   const supabase = createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    // This should be handled by middleware, but as a fallback
-    redirect('/login');
-  }
 
   // Ensure a participant profile exists for the logged-in user.
   // This covers both Google and email sign-ups.

@@ -12,15 +12,10 @@ import { groups, currentUser, users, expenses as allExpenses } from '@/lib/data'
 import { List } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { createClient } from '@/lib/supabase/server';
-import { redirect } from 'next/navigation';
+import { requireUser } from '@/lib/auth/require-user';
 
 export default async function HistoryPage() {
-  const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    redirect('/login');
-  }
+  await requireUser();
 
   const currentUserId = currentUser.id;
 

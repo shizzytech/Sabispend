@@ -11,16 +11,10 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import GentleReminderForm from "@/components/gentle-reminder-form";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { createClient } from "@/lib/supabase/server";
-import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth/require-user";
 
 export default async function GroupPage({ params }: { params: { groupId: string } }) {
-  const supabase = createClient();
-  const { data: { user: authUser } } = await supabase.auth.getUser();
-
-  if (!authUser) {
-    redirect('/login');
-  }
+  const authUser = await requireUser();
 
   // NOTE: The logic below still uses mock data for demonstration.
   // In a real application, you would fetch the current user's profile
