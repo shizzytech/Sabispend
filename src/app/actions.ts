@@ -82,6 +82,8 @@ export async function inviteMember(formData: FormData) {
     const phone = formData.get('phone') as string;
     const name = formData.get('name') as string;
     const groupId = formData.get('groupId') as string;
+    const role = (formData.get('role') as 'member' | 'owner') || 'member';
+    const expiry = formData.get('expiry') as string | null; // e.g., "24" (hours), "168" (hours), "never"
 
     if (!phone || !name || !groupId || !inviter) {
         return { error: 'Missing required information to send invite. Please provide a name and phone number.' };
@@ -132,18 +134,26 @@ export async function inviteMember(formData: FormData) {
     // 3. Create a pending invitation
     const inviteToken = crypto.randomBytes(16).toString('hex');
     const expires = new Date();
-    expires.setDate(expires.getDate() + 7); // Token expires in 7 days
+    let expiresISO: string | null = new Date(expires.setDate(expires.getDate() + 7)).toISOString(); // Default 7 days
+
+    if (expiry === 'never') {
+        expiresISO = null;
+    } else if (expiry) {
+        expires.setHours(expires.getHours() + parseInt(expiry, 10));
+        expiresISO = expires.toISOString();
+    }
+
 
     const { error: inviteError } = await supabase
         .from('group_members')
         .insert({
             group_id: groupId,
             participant_id: participant.id,
-            role: 'member',
+            role: role,
             status: 'pending',
             invite_token: inviteToken,
             invited_by: inviter.id,
-            invite_expires_at: expires.toISOString(),
+            invite_expires_at: expiresISO,
         });
 
     if (inviteError) {
