@@ -31,9 +31,9 @@ export default async function Dashboard() {
   const userGroups = groups.filter(g => g.members.some(m => m.id === currentUserId));
 
   // Find who owes you and whom you owe from all expenses
-  const debts = {
-    youAreOwed: [] as { from: string, amount: number, for: string, group: string }[],
-    youOwe: [] as { to: string, amount: number, for: string, group: string }[],
+  const pendingItems = {
+    getsBack: [] as { from: string, amount: number, for: string, group: string }[],
+    shares: [] as { to: string, amount: number, for: string, group: string }[],
   }
 
   groups.forEach(group => {
@@ -44,7 +44,7 @@ export default async function Dashboard() {
           if (split.userId !== currentUserId && !split.isPaid) {
             const member = users.find(u => u.id === split.userId);
             if(member) {
-              debts.youAreOwed.push({ from: member.name, amount: split.amount, for: expense.description, group: group.name });
+              pendingItems.getsBack.push({ from: member.name, amount: split.amount, for: expense.description, group: group.name });
             }
           }
         });
@@ -54,7 +54,7 @@ export default async function Dashboard() {
       if (userSplit && expense.paidBy !== currentUserId && !userSplit.isPaid) {
         const payer = users.find(u => u.id === expense.paidBy);
         if(payer) {
-          debts.youOwe.push({ to: payer.name, amount: userSplit.amount, for: expense.description, group: group.name });
+          pendingItems.shares.push({ to: payer.name, amount: userSplit.amount, for: expense.description, group: group.name });
         }
       }
     });
@@ -118,12 +118,12 @@ export default async function Dashboard() {
                 <CardDescription>A quick look at contributions pending from others.</CardDescription>
               </CardHeader>
               <CardContent>
-                {debts.youAreOwed.length > 0 ? (
+                {pendingItems.getsBack.length > 0 ? (
                   <ul className="space-y-3">
-                    {debts.youAreOwed.slice(0, 3).map((debt, i) => (
+                    {pendingItems.getsBack.slice(0, 3).map((item, i) => (
                       <li key={i} className="flex justify-between items-center text-sm p-2 rounded-md bg-background">
-                        <span><strong>{debt.from}</strong>'s share for "{debt.for}"</span>
-                        <span className="font-bold">₦{debt.amount.toLocaleString()}</span>
+                        <span><strong>{item.from}</strong>'s share for "{item.for}"</span>
+                        <span className="font-bold">₦{item.amount.toLocaleString()}</span>
                       </li>
                     ))}
                   </ul>
@@ -139,12 +139,12 @@ export default async function Dashboard() {
                 <CardDescription>A summary of your pending contributions.</CardDescription>
               </CardHeader>
               <CardContent>
-                {debts.youOwe.length > 0 ? (
+                {pendingItems.shares.length > 0 ? (
                   <ul className="space-y-3">
-                    {debts.youOwe.slice(0, 3).map((debt, i) => (
+                    {pendingItems.shares.slice(0, 3).map((item, i) => (
                       <li key={i} className="flex justify-between items-center text-sm p-2 rounded-md bg-background">
-                        <span>Your share to <strong>{debt.to}</strong> for "{debt.for}"</span>
-                        <span className="font-bold">₦{debt.amount.toLocaleString()}</span>
+                        <span>Your share to <strong>{item.to}</strong> for "{item.for}"</span>
+                        <span className="font-bold">₦{item.amount.toLocaleString()}</span>
                       </li>
                     ))}
                   </ul>
@@ -152,7 +152,7 @@ export default async function Dashboard() {
                   <p className="text-sm text-muted-foreground">You have no pending shares. All clear.</p>
                 )}
               </CardContent>
-               {debts.youOwe.length > 0 && (
+               {pendingItems.shares.length > 0 && (
                 <CardFooter>
                   <Button asChild variant="secondary" className="w-full">
                     <Link href="/my-debts">

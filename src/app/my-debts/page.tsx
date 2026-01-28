@@ -11,7 +11,7 @@ import { UploadProofDialog } from '@/components/upload-proof-dialog';
 import Link from 'next/link';
 
 
-type Debt = {
+type PendingShare = {
   to: string;
   toAvatar: string;
   toInitials: string;
@@ -22,12 +22,12 @@ type Debt = {
 };
 
 export default function MyDebtsPage() {
-  const [selectedDebt, setSelectedDebt] = React.useState<Debt | null>(null);
+  const [selectedShare, setSelectedShare] = React.useState<PendingShare | null>(null);
   const [isDialogOpen, setIsDialogOpen] = React.useState(false);
 
   const currentUserId = currentUser.id;
   
-  const debts: Debt[] = [];
+  const pendingShares: PendingShare[] = [];
 
   groups.forEach(group => {
     group.expenses.forEach(expense => {
@@ -35,7 +35,7 @@ export default function MyDebtsPage() {
       if (userSplit && expense.paidBy !== currentUserId && !userSplit.isPaid) {
         const payer = users.find(u => u.id === expense.paidBy);
         if(payer) {
-          debts.push({ 
+          pendingShares.push({ 
             to: payer.name, 
             toAvatar: payer.avatarUrl,
             toInitials: payer.name?.split(' ').map(n => n[0]).join('') || 'U',
@@ -49,8 +49,8 @@ export default function MyDebtsPage() {
     });
   });
 
-  const handleUploadClick = (debt: Debt) => {
-    setSelectedDebt(debt);
+  const handleUploadClick = (share: PendingShare) => {
+    setSelectedShare(share);
     setIsDialogOpen(true);
   };
   
@@ -70,33 +70,33 @@ export default function MyDebtsPage() {
               <p className="text-muted-foreground">A simple list of your pending shares. No pressure, no wahala.</p>
             </div>
             
-            {debts.length > 0 ? (
+            {pendingShares.length > 0 ? (
               <div className="space-y-4">
-                {debts.map((debt, i) => (
+                {pendingShares.map((share, i) => (
                   <Card key={i}>
                     <CardContent className="p-4 grid grid-cols-1 md:grid-cols-3 items-center gap-4">
                       <div className="flex items-center gap-4 col-span-1">
                         <Avatar className="h-12 w-12">
-                          <AvatarImage src={debt.toAvatar} />
-                          <AvatarFallback>{debt.toInitials}</AvatarFallback>
+                          <AvatarImage src={share.toAvatar} />
+                          <AvatarFallback>{share.toInitials}</AvatarFallback>
                         </Avatar>
                         <div>
                           <p className="text-sm text-muted-foreground">Your share to</p>
-                          <p className="font-semibold">{debt.to}</p>
+                          <p className="font-semibold">{share.to}</p>
                         </div>
                       </div>
                       
                       <div className="col-span-1">
-                        <p className="font-bold text-xl md:text-center">₦{debt.amount.toLocaleString()}</p>
-                        <p className="text-sm text-muted-foreground md:text-center">for "{debt.for}"</p>
+                        <p className="font-bold text-xl md:text-center">₦{share.amount.toLocaleString()}</p>
+                        <p className="text-sm text-muted-foreground md:text-center">for "{share.for}"</p>
                          <p className="text-sm text-muted-foreground md:text-center">
-                           in <Link href={`/groups/${debt.groupId}`} className="font-medium text-primary hover:underline">{debt.group}</Link>
+                           in <Link href={`/groups/${share.groupId}`} className="font-medium text-primary hover:underline">{share.group}</Link>
                          </p>
                       </div>
 
                       <div className="flex justify-end items-center gap-2 col-span-1">
                          <Button variant="outline" size="sm" className="bg-transparent" disabled>Remind Me Later</Button>
-                         <Button size="sm" onClick={() => handleUploadClick(debt)}>
+                         <Button size="sm" onClick={() => handleUploadClick(share)}>
                             <UploadCloud className="mr-2 h-4 w-4" />
                             I've Paid
                          </Button>
@@ -120,9 +120,9 @@ export default function MyDebtsPage() {
           </div>
         </main>
       </div>
-      {selectedDebt && (
+      {selectedShare && (
         <UploadProofDialog 
-          debt={selectedDebt} 
+          share={selectedShare} 
           open={isDialogOpen}
           onOpenChange={setIsDialogOpen}
         />

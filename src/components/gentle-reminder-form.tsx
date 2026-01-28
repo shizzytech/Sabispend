@@ -180,7 +180,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                       </RadioGroup>
                     </FormControl>
                      <FormDescription>
-                      The app will compose a message with the tone you select.
+                      The app will compose a message with the tone you select. To keep things calm, we suggest waiting 3 days for a first reminder and another week for a follow-up.
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

@@ -18,19 +18,19 @@ import { useToast } from '@/hooks/use-toast';
 import { Loader2, UploadCloud } from 'lucide-react';
 import Image from 'next/image';
 
-type Debt = {
+type PendingShare = {
   to: string;
   amount: number;
   for: string;
 };
 
 type UploadProofDialogProps = {
-  debt: Debt;
+  share: PendingShare;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 };
 
-export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialogProps) {
+export function UploadProofDialog({ share, open, onOpenChange }: UploadProofDialogProps) {
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -65,7 +65,7 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
       onOpenChange(false);
       toast({
         title: 'Proof Submitted',
-        description: `Your payment proof for '${debt.for}' has been sent to the group for clarity.`,
+        description: `Your payment proof for '${share.for}' has been sent to the group for clarity.`,
       });
     }, 1500);
   };
@@ -97,7 +97,7 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
         <DialogHeader>
           <DialogTitle>Record a Payment</DialogTitle>
           <DialogDescription>
-            To keep the records clear, you can upload proof that you paid ₦{debt.amount.toLocaleString()} to {debt.to} for "{debt.for}".
+            To keep the records clear, you can upload proof that you paid ₦{share.amount.toLocaleString()} to {share.to} for "{share.for}".
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-4">
