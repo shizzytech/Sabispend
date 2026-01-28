@@ -139,7 +139,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                       </RadioGroup>
                     </FormControl>
                      <FormDescription>
-                      The AI will write a message with the tone you choose.
+                      The AI will compose a message with the tone you select.
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

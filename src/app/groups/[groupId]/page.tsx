@@ -57,8 +57,8 @@ export default async function GroupPage({ params }: { params: { groupId: string 
             <div className="lg:col-span-2 space-y-6">
                 <Card>
                     <CardHeader>
-                        <CardTitle>Group Expenses</CardTitle>
-                        <CardDescription>All costs shared in this group.</CardDescription>
+                        <CardTitle>Recorded Expenses</CardTitle>
+                        <CardDescription>A record of all costs shared in this group.</CardDescription>
                     </CardHeader>
                     <CardContent>
                         {group.expenses.length > 0 ? (

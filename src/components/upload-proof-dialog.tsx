@@ -95,9 +95,9 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Upload Payment Proof</DialogTitle>
+          <DialogTitle>Record a Payment</DialogTitle>
           <DialogDescription>
-            To keep things clear, upload proof that you paid your share of ₦{debt.amount.toLocaleString()} to {debt.to} for "{debt.for}".
+            To keep the records clear, you can upload proof that you paid ₦{debt.amount.toLocaleString()} to {debt.to} for "{debt.for}".
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-4">

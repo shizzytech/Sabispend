@@ -34,8 +34,8 @@ export default async function HistoryPage() {
                   &larr; Back to Dashboard
                 </Link>
               </Button>
-            <h1 className="font-headline text-3xl md:text-4xl">Full History</h1>
-            <p className="text-muted-foreground">A complete history of your expenses across all groups.</p>
+            <h1 className="font-headline text-3xl md:text-4xl">Transaction History</h1>
+            <p className="text-muted-foreground">A complete record of your transactions across all groups.</p>
           </div>
 
           {relevantExpenses.length > 0 ? (

@@ -190,7 +190,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
                         <Input placeholder="e.g. 'Ibadan trip fuel'" {...field} />
                     </FormControl>
                     <FormDescription>
-                        Give the expense a short name.
+                        Give the expense a short name for your records.
                     </FormDescription>
                     <FormMessage />
                     </FormItem>

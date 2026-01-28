@@ -69,7 +69,7 @@ export default async function Dashboard() {
             <h1 className="font-headline text-3xl md:text-4xl">
               Hello, {currentUser.name.split(' ')[0] || 'Friend'}!
             </h1>
-            <p className="text-muted-foreground">Here’s a summary of your money, to keep things clear.</p>
+            <p className="text-muted-foreground">Here’s a summary of your activity, to keep things clear.</p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3 mb-8">
