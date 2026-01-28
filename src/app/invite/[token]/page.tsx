@@ -1,9 +1,8 @@
-import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
-import { acceptInvite } from '@/app/actions';
+import { InviteFlow } from '@/components/invite-flow';
 
 
 export default async function InvitePage({ params }: { params: { token: string } }) {
@@ -40,7 +39,6 @@ export default async function InvitePage({ params }: { params: { token: string }
   }
   
   if (invite.status !== 'pending') {
-      // Handles both 'joined' and 'declined' statuses.
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
             <Card className="w-full max-w-sm">
@@ -65,41 +63,10 @@ export default async function InvitePage({ params }: { params: { token: string }
 
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
-        <div className="w-full max-w-md space-y-6">
-            <h1 className="text-3xl font-headline text-foreground">
-                You've been invited to join a group
-            </h1>
-            
-            <Card className="text-left w-full">
-                <CardHeader>
-                    <CardTitle>{group.name}</CardTitle>
-                    <CardDescription>Shared expenses group</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <p className="text-sm font-medium">Invited by: {inviter?.display_name || 'A friend'}</p>
-                </CardContent>
-            </Card>
-
-            <p className="text-muted-foreground max-w-xs mx-auto">
-                Track shared expenses together so everyone knows who paid and who's owing — no awkward talk.
-            </p>
-
-            <div className="w-full space-y-2 pt-4">
-                <form action={acceptInvite.bind(null, params.token)}>
-                    <Button type="submit" size="lg" className="w-full">
-                        Join Group
-                    </Button>
-                </form>
-                <Button asChild variant="link" className="text-muted-foreground font-normal">
-                    <Link href={`/decline/${params.token}`}>No thanks</Link>
-                </Button>
-            </div>
-            
-             <p className="text-xs text-muted-foreground !mt-8">
-                No signup required. <br/>You can create an account later if you want.
-            </p>
-        </div>
-    </div>
+    <InviteFlow 
+        token={params.token}
+        groupName={group.name}
+        inviterName={inviter?.display_name || 'A friend'}
+    />
   );
 }

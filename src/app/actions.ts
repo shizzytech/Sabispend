@@ -245,7 +245,11 @@ export async function acceptInvite(token: string) {
     cookieStore.set('participant_id', invite.participant_id, { path: '/', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
 
     revalidatePath(`/groups/${invite.group_id}`);
-    redirect(`/groups/${invite.group_id}?new_member=true`);
+    
+    return { 
+        success: true, 
+        groupId: invite.group_id,
+    };
 }
 
 export async function declineInvite(token: string) {
