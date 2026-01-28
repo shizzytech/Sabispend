@@ -53,7 +53,7 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
       toast({
         variant: 'destructive',
         title: 'No file selected',
-        description: 'Please select a file to upload as proof.',
+        description: 'Please select a file to upload.',
       });
       return;
     }
@@ -65,7 +65,7 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
       onOpenChange(false);
       toast({
         title: 'Proof Submitted',
-        description: `Your payment proof for '${debt.for}' has been sent to the group.`,
+        description: `Your payment proof for '${debt.for}' has been sent to the group for clarity.`,
       });
     }, 1500);
   };
@@ -97,7 +97,7 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
         <DialogHeader>
           <DialogTitle>Upload Payment Proof</DialogTitle>
           <DialogDescription>
-            Upload proof that you paid your share of ₦{debt.amount.toLocaleString()} to {debt.to} for "{debt.for}".
+            To keep things clear, upload proof that you paid your share of ₦{debt.amount.toLocaleString()} to {debt.to} for "{debt.for}".
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-4">

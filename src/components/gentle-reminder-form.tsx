@@ -67,8 +67,8 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
       console.error('Error generating reminder:', error);
       toast({
         variant: 'destructive',
-        title: 'Error',
-        description: 'Failed to generate reminder. Please try again.',
+        title: 'Message not generated',
+        description: 'Something went wrong. Please try again in a moment.',
       });
     } finally {
       setIsLoading(false);
@@ -88,14 +88,14 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
         <CardHeader>
           <CardTitle>Send a Gentle Reminder</CardTitle>
           <CardDescription>
-            Our AI helps you write a clear, respectful reminder.
+            Our AI helps you write a clear, respectful reminder. No wahala.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
               <div className="text-sm p-4 bg-accent/10 rounded-lg border">
-                <p><strong>Recipient:</strong> {recipient.name}</p>
+                <p><strong>To:</strong> {recipient.name}</p>
                 <p><strong>Amount:</strong> ₦{expense.splits.find(s => s.userId === recipient.id)?.amount.toLocaleString()}</p>
                 <p><strong>For:</strong> {expense.description} ({groupName})</p>
               </div>
@@ -133,7 +133,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                             <RadioGroupItem value="very-gentle" />
                           </FormControl>
                           <FormLabel className="font-normal">
-                            Gentle
+                            Gentle (No pressure)
                           </FormLabel>
                         </FormItem>
                       </RadioGroup>

@@ -17,7 +17,7 @@ export default async function AddExpensePage({ params }: { params: { groupId: st
         <div className="mx-auto w-full max-w-2xl">
             <div className="text-center mb-8">
                 <h1 className="font-headline text-3xl md:text-4xl">Add Expense in "{group.name}"</h1>
-                <p className="text-muted-foreground mt-2">Log what was paid for, and how to share the cost.</p>
+                <p className="text-muted-foreground mt-2">Log what was paid for and how to share the cost, for clarity.</p>
             </div>
             <AddExpenseForm group={group} />
         </div>

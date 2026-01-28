@@ -72,9 +72,9 @@ export function CreateGroupForm() {
   return (
     <Card className="w-full max-w-2xl mx-auto">
       <CardHeader>
-        <CardTitle>Create a New Group</CardTitle>
+        <CardTitle>Group Details</CardTitle>
         <CardDescription>
-          Set up a group to share costs and keep things clear.
+          Set up a group to share costs and keep things clear. No wahala.
         </CardDescription>
       </CardHeader>
       <CardContent>

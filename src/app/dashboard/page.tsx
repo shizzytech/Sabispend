@@ -69,7 +69,7 @@ export default async function Dashboard() {
             <h1 className="font-headline text-3xl md:text-4xl">
               Hello, {currentUser.name.split(' ')[0] || 'Friend'}!
             </h1>
-            <p className="text-muted-foreground">Here’s a clear summary of your money.</p>
+            <p className="text-muted-foreground">Here’s a summary of your money, to keep things clear.</p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3 mb-8">
@@ -104,7 +104,7 @@ export default async function Dashboard() {
                 <CardTitle>Net Balance</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className={`text-3xl font-bold ${balance.net >= 0 ? 'text-foreground' : 'text-accent-foreground'}`}>
+                <p className={`text-3xl font-bold ${balance.net >= 0 ? 'text-foreground' : 'text-amber-600'}`}>
                   {balance.net < 0 ? '-' : ''}₦{Math.abs(balance.net).toLocaleString()}
                 </p>
               </CardContent>
@@ -114,8 +114,8 @@ export default async function Dashboard() {
           <div className="grid gap-8 md:grid-cols-2">
             <Card>
               <CardHeader>
-                <CardTitle>Pending Payments to You</CardTitle>
-                <CardDescription>A quick look at payments pending from others.</CardDescription>
+                <CardTitle>Pending Contributions from Others</CardTitle>
+                <CardDescription>A quick look at contributions pending from others.</CardDescription>
               </CardHeader>
               <CardContent>
                 {debts.youAreOwed.length > 0 ? (
@@ -136,7 +136,7 @@ export default async function Dashboard() {
             <Card>
               <CardHeader>
                 <CardTitle>Your Pending Shares</CardTitle>
-                <CardDescription>A summary of your pending shares.</CardDescription>
+                <CardDescription>A summary of your pending contributions.</CardDescription>
               </CardHeader>
               <CardContent>
                 {debts.youOwe.length > 0 ? (

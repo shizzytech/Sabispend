@@ -13,9 +13,6 @@ export default function WelcomePage() {
           <Button asChild size="lg">
             <Link href="/login">Get Started</Link>
           </Button>
-          <Button asChild variant="outline" size="lg">
-            <Link href="/login">I have a group invite</Link>
-          </Button>
         </div>
       </main>
     </div>
