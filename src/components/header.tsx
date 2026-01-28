@@ -17,10 +17,12 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { Skeleton } from '@/components/ui/skeleton';
+import { UpgradeNudge } from './upgrade-nudge';
 
 export default function Header() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showUpgradeNudge, setShowUpgradeNudge] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -32,19 +34,38 @@ export default function Header() {
       
       setUser(session?.user ?? null);
       setLoading(false);
-
-      if (!session) {
-        router.replace('/login');
-      }
     };
 
     getSession();
-  }, [router]);
+
+    const supabase = createClient();
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        setUser(session?.user ?? null);
+        if (session?.user) {
+            setShowUpgradeNudge(false);
+        }
+      }
+    );
+
+    return () => {
+      if(authListener?.subscription) {
+        authListener.subscription.unsubscribe();
+      }
+    };
+  }, []);
 
   const handleLogout = async () => {
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push('/login');
+  };
+  
+  const handleNewGroupClick = (e: React.MouseEvent) => {
+    if (!user) {
+        e.preventDefault();
+        setShowUpgradeNudge(true);
+    }
   };
 
   if (loading) {
@@ -67,40 +88,37 @@ export default function Header() {
     );
   }
 
-  if (!user) {
-    return null; // Should be redirected
-  }
-
-  const displayName = user.user_metadata?.full_name || user.phone || user.email || 'User';
-  const displayEmail = user.email || user.phone;
-  const avatarUrl = user.user_metadata?.avatar_url;
-
   const getInitials = (name: string) => {
     if (!name) return 'U';
     const nameParts = name.split(' ');
     if (nameParts.length > 1 && nameParts[0] && nameParts[1]) {
       return `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase();
     }
-    // For phone numbers or single names
     return name.replace(/[^a-zA-Z0-9]/g, '').substring(0, 2).toUpperCase() || 'U';
   };
 
+  const displayName = user?.user_metadata?.full_name || user?.email || 'User';
+  const displayEmail = user?.email;
+  const avatarUrl = user?.user_metadata?.avatar_url;
+
   return (
+    <>
     <header className="sticky top-0 z-40 w-full border-b bg-background/80 backdrop-blur-sm">
       <div className="container flex h-16 items-center space-x-4 sm:justify-between sm:space-x-0">
         <div className="flex gap-6 md:gap-10">
-          <Link href="/dashboard" className="flex items-center space-x-2">
+          <Link href={user ? "/dashboard" : "/"} className="flex items-center space-x-2">
             <span className="inline-block font-headline text-2xl font-bold">SabiSpend</span>
           </Link>
         </div>
         <div className="flex flex-1 items-center justify-end space-x-4">
           <nav className="flex items-center space-x-2">
-            <Button asChild>
+            <Button asChild={!!user} onClick={!user ? handleNewGroupClick : undefined}>
               <Link href="/groups/create">
                 <PlusCircle className="mr-2 h-4 w-4" />
                 New Group
               </Link>
             </Button>
+            {user ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="relative h-8 w-8 rounded-full">
@@ -116,9 +134,9 @@ export default function Header() {
                     <p className="text-sm font-medium leading-none">
                       {displayName}
                     </p>
-                    <p className="text-xs leading-none text-muted-foreground">
+                    {displayEmail && <p className="text-xs leading-none text-muted-foreground">
                       {displayEmail}
-                    </p>
+                    </p>}
                   </div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
@@ -134,9 +152,16 @@ export default function Header() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            ) : (
+                <Button variant="ghost" asChild>
+                    <Link href="/login">Sign In</Link>
+                </Button>
+            )}
           </nav>
         </div>
       </div>
     </header>
+    <UpgradeNudge open={showUpgradeNudge} onOpenChange={setShowUpgradeNudge} />
+    </>
   );
 }
