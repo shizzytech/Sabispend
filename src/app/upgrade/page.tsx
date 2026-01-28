@@ -3,6 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
+import { ShieldCheck } from 'lucide-react';
 
 export default async function UpgradePage() {
     const supabase = createClient();
@@ -16,17 +17,17 @@ export default async function UpgradePage() {
     return (
         <div className="flex min-h-screen w-full flex-col items-center justify-center bg-background p-4">
             <Card className="w-full max-w-lg text-center">
-                <CardHeader>
-                    <CardTitle className="font-headline text-3xl">People use SabiSpend to avoid money wahala</CardTitle>
-                    <CardDescription className="text-base pt-2">
-                        Friends, housemates, church groups, trips, and family contributions —
-                        all stay organised when accounts are saved.
+                <CardHeader className="items-center">
+                    <ShieldCheck className="h-12 w-12 text-primary mb-4" />
+                    <CardTitle className="font-headline text-3xl">Protect your records</CardTitle>
+                    <CardDescription className="text-base pt-2 max-w-md mx-auto">
+                        Without an account, your data stays only on this device. If you change phone or clear your browser, it may be lost. Create a free account to back it up safely.
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
                     <div className="flex flex-col gap-2 pt-8">
                         <Button asChild size="lg">
-                            <Link href="/login">Secure my groups</Link>
+                            <Link href="/login">Protect My Data</Link>
                         </Button>
                         <Button asChild variant="link" className="text-muted-foreground">
                             <Link href="/dashboard?continue_as_guest=true">Continue as guest (for now)</Link>
