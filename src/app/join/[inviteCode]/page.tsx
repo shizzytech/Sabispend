@@ -4,14 +4,34 @@ import { createClient } from '@/lib/supabase/server';
 
 export default async function JoinPage({ params }: { params: { inviteCode: string } }) {
   const supabase = createClient();
-  const { data: group, error } = await supabase
+  const { data: groupData, error } = await supabase
     .from('groups')
-    .select('id, name')
+    .select('id, name, created_by')
     .eq('invite_code', params.inviteCode.toUpperCase())
     .single();
 
-  if (error || !group) {
+  if (error || !groupData) {
     notFound();
+  }
+
+  // Query for creator's display_name
+  const { data: creatorData } = await supabase
+    .from('participants')
+    .select('display_name')
+    .eq('user_id', groupData.created_by)
+    .single();
+
+  // Query for member count
+  const { count: memberCount, error: countError } = await supabase
+    .from('group_members')
+    .select('*', { count: 'exact', head: true })
+    .eq('group_id', groupData.id);
+
+  const group = {
+      id: groupData.id,
+      name: groupData.name,
+      creatorName: creatorData?.display_name || 'A user',
+      memberCount: memberCount || 0
   }
 
   return (

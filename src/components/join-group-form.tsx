@@ -6,17 +6,20 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertCircle, Loader2, Lock } from 'lucide-react';
+import { AlertCircle, Loader2, Lock, Check } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { joinGroup } from '@/app/actions';
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
 
 type GroupInfo = {
     id: string;
     name: string;
+    creatorName: string;
+    memberCount: number;
 }
 
 export function JoinGroupForm({ group }: { group: GroupInfo }) {
-  const [step, setStep] = useState<'landing' | 'form'>('landing');
+  const [step, setStep] = useState<'landing' | 'confirm' | 'form'>('landing');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +70,7 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
         </p>
         
         <div className="!mt-10">
-          <Button onClick={() => setStep('form')} className="w-full" size="lg">Continue</Button>
+          <Button onClick={() => setStep('confirm')} className="w-full" size="lg">Continue</Button>
           <p className="text-sm text-muted-foreground mt-2">No signup required</p>
         </div>
 
@@ -76,6 +79,37 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
             <span>Your phone number is only used to identify you in this group.</span>
         </div>
       </div>
+    );
+  }
+
+  if (step === 'confirm') {
+    return (
+        <div className="w-full max-w-md space-y-6 text-center">
+            <h1 className="text-3xl font-headline text-foreground">
+                Join this group
+            </h1>
+
+            <Card className="text-left">
+                <CardHeader>
+                    <CardTitle>{group.name}</CardTitle>
+                    <CardDescription>Created by {group.creatorName}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <p className="text-sm text-muted-foreground">{group.memberCount} members</p>
+                </CardContent>
+            </Card>
+
+            <div className="text-left space-y-2 text-muted-foreground p-4 rounded-lg bg-background">
+                <p>You’ll be able to:</p>
+                <ul className="space-y-1">
+                    <li className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" /> See what you owe</li>
+                    <li className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" /> Confirm payments</li>
+                    <li className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" /> Get friendly reminders</li>
+                </ul>
+            </div>
+
+            <Button onClick={() => setStep('form')} className="w-full" size="lg">Join group</Button>
+        </div>
     );
   }
 
