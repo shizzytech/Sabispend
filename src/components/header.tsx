@@ -24,20 +24,21 @@ export default function Header() {
   const router = useRouter();
 
   useEffect(() => {
-    const getUser = async () => {
+    const getSession = async () => {
       const supabase = createClient();
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      setUser(user);
+        data: { session },
+      } = await supabase.auth.getSession();
+      
+      setUser(session?.user ?? null);
       setLoading(false);
 
-      if (!user) {
+      if (!session) {
         router.replace('/login');
       }
     };
 
-    getUser();
+    getSession();
   }, [router]);
 
   const handleLogout = async () => {
