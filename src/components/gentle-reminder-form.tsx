@@ -58,6 +58,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
       reason: expense.description,
       groupName: groupName,
       tone: data.tone,
+      isPayWhenYouCan: expense.isPayWhenYouCan,
     };
 
     try {

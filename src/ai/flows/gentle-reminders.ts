@@ -16,6 +16,7 @@ const SendReminderInputSchema = z.object({
   reason: z.string().describe('The reason for the debt.'),
   groupName: z.string().describe('The name of the group the debt is associated with.'),
   tone: z.enum(['friendly', 'neutral', 'very-gentle', 'church', 'housemates', 'event', 'follow-up', 'last-soft-nudge']).describe('The desired tone of the reminder message.'),
+  isPayWhenYouCan: z.boolean().optional().describe('Whether the expense is a "pay when you can" type.'),
 });
 export type SendReminderInput = z.infer<typeof SendReminderInputSchema>;
 
@@ -25,6 +26,14 @@ const SendReminderOutputSchema = z.object({
 export type SendReminderOutput = z.infer<typeof SendReminderOutputSchema>;
 
 export async function sendReminder(input: SendReminderInput): Promise<SendReminderOutput> {
+  if (input.isPayWhenYouCan) {
+    const message = `Hi ${input.recipientName} 👋🏽
+This is just a gentle reminder about ₦${input.amount} for "${input.reason}".
+
+Please take your time and pay when you’re ready 💛`;
+    return { message };
+  }
+
   if (input.tone === 'last-soft-nudge') {
     const message = `Hi ${input.recipientName},
 Hope you’re doing well. Just checking in on the ₦${input.amount} for "${input.reason}".
