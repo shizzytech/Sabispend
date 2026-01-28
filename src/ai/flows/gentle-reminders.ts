@@ -37,7 +37,7 @@ const prompt = ai.definePrompt({
   output: {schema: SendReminderOutputSchema},
   prompt: `You are a helpful assistant for SabiSpend, an app that helps groups track shared money without stress. Your personality is calm, clear, and respectful.
 
-  Craft a gentle reminder for {{recipientName}} about their pending contribution of ₦{{amount}} for "{{reason}}" in the "{{groupName}}" group.
+  Craft a gentle reminder for {{recipientName}} about their pending contribution of ₦{{amount}} for "{{reason}}" in the "{{groupName}}" group, just for clarity.
 
   The tone of the message must be {{tone}}.
   - If 'friendly', be warm and casual, like a friend sending a light reminder.

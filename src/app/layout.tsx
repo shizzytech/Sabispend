@@ -4,8 +4,8 @@ import { cn } from '@/lib/utils';
 import { Toaster } from '@/components/ui/toaster';
 
 export const metadata: Metadata = {
-  title: 'SabiSpend - Track shared money without stress',
-  description: 'Track shared expenses together. Without stress.',
+  title: 'SabiSpend - Shared expenses, clearly tracked.',
+  description: 'Shared expenses, clearly tracked.',
 };
 
 export default function RootLayout({
