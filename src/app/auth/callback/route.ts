@@ -5,12 +5,13 @@ import { type NextRequest } from 'next/server'
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url)
   const code = requestUrl.searchParams.get('code')
+  const origin = requestUrl.origin;
 
   if (code) {
     const supabase = createClient()
-    const { data: { session } } = await supabase.auth.exchangeCodeForSession(code)
+    const { error, data: { session } } = await supabase.auth.exchangeCodeForSession(code)
 
-    if (session?.user) {
+    if (!error && session?.user) {
         // Create a participant profile if it doesn't exist.
         // This is crucial for the OTP-less member flow, as everything is tied to a participant.
         // We use the email as a unique hash for Google Auth users, as phone_hash is designed for phone numbers.
@@ -20,9 +21,11 @@ export async function GET(request: NextRequest) {
             avatar_url: session.user.user_metadata.avatar_url,
             phone_hash: session.user.email, // Using email as a unique identifier for Google-based participants
         }, { onConflict: 'user_id' });
+
+        return NextResponse.redirect(`${origin}/dashboard`);
     }
   }
 
-  // URL to redirect to after sign in process completes
-  return NextResponse.redirect(requestUrl.origin + '/dashboard')
+  // URL to redirect to upon failure, redirecting to login
+  return NextResponse.redirect(`${origin}/login`);
 }
