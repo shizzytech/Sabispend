@@ -5,7 +5,9 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
-import { getCurrentParticipant } from '@/lib/auth/require-user';
+import { getCurrentParticipant, requireUser } from '@/lib/auth/require-user';
+
+const MAX_GROUP_MEMBERS = 100;
 
 export async function logout() {
   const supabase = createClient();
@@ -169,6 +171,17 @@ export async function joinGroup(values: { phoneNumber: string, groupId: string }
     const supabase = createClient();
     const cookieStore = cookies();
 
+    // Check group member limit
+    const { count: memberCount } = await supabase
+        .from('group_members')
+        .select('*', { count: 'exact', head: true })
+        .eq('group_id', values.groupId)
+        .eq('status', 'joined');
+
+    if (memberCount !== null && memberCount >= MAX_GROUP_MEMBERS) {
+        return { error: 'This group has reached the maximum number of members.' };
+    }
+
     // 1. Calculate phone hash
     const phoneHash = crypto.createHash('sha256').update(values.phoneNumber).digest('hex');
 
@@ -244,6 +257,17 @@ export async function acceptInvite(token: string) {
 
     if (inviteError || !invite) {
         return { error: 'This invite is invalid or has expired.' };
+    }
+
+    // Check group member limit
+    const { count: memberCount } = await supabase
+        .from('group_members')
+        .select('*', { count: 'exact', head: true })
+        .eq('group_id', invite.group_id)
+        .eq('status', 'joined');
+
+    if (memberCount !== null && memberCount >= MAX_GROUP_MEMBERS) {
+        return { error: 'This group has reached the maximum number of members and cannot accept new invites.' };
     }
 
     // 2. Update the status to 'joined'
@@ -363,4 +387,66 @@ export async function addExpense(values: AddExpenseValues) {
     
     revalidatePath(`/groups/${values.groupId}`);
     return { success: true, expenseId: newExpense.id };
+}
+
+export async function revokeDirectInvite(formData: FormData) {
+    const supabase = createClient();
+    const token = formData.get('token') as string;
+    const groupId = formData.get('groupId') as string;
+
+    if (!token || !groupId) {
+        return { error: 'Missing required information.' };
+    }
+    
+    const user = await requireUser();
+
+    const { data: group } = await supabase.from('groups').select('created_by').eq('id', groupId).single();
+    if (!group || group.created_by !== user.id) {
+        return { error: 'You are not authorized to perform this action.' };
+    }
+
+    const { error } = await supabase
+        .from('group_members')
+        .delete()
+        .eq('invite_token', token)
+        .eq('status', 'pending');
+
+    if (error) {
+        console.error('Error revoking invite:', error);
+        return { error: 'Could not revoke the invitation.' };
+    }
+    
+    revalidatePath(`/groups/${groupId}/add-members`);
+    return { success: true };
+}
+
+export async function regenerateCommunityInvite(formData: FormData) {
+    const supabase = createClient();
+    const groupId = formData.get('groupId') as string;
+
+    if (!groupId) {
+        return { error: 'Missing required information.' };
+    }
+
+    const user = await requireUser();
+
+    const { data: group } = await supabase.from('groups').select('created_by').eq('id', groupId).single();
+    if (!group || group.created_by !== user.id) {
+        return { error: 'You are not authorized to perform this action.' };
+    }
+    
+    const newInviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    const { error } = await supabase
+        .from('groups')
+        .update({ invite_code: newInviteCode })
+        .eq('id', groupId);
+
+    if (error) {
+        console.error('Error regenerating invite code:', error);
+        return { error: 'Could not regenerate the invite code.' };
+    }
+
+    revalidatePath(`/groups/${groupId}/add-members`);
+    return { success: true };
 }

@@ -3,11 +3,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import Link from "next/link";
-import { Share2, UserPlus, ArrowRight } from "lucide-react";
+import { Share2, UserPlus, ArrowRight, RefreshCw } from "lucide-react";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
-import { inviteMember } from "@/app/actions";
+import { inviteMember, revokeDirectInvite, regenerateCommunityInvite } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { unstable_noStore as noStore } from 'next/cache';
@@ -178,6 +178,13 @@ Decline if not.`;
                                         Share
                                     </Link>
                                 </Button>
+                                <form action={revokeDirectInvite}>
+                                    <Input type="hidden" name="token" value={member.invite_token} />
+                                    <Input type="hidden" name="groupId" value={group.id} />
+                                    <Button variant="ghost" size="sm" type="submit" className="text-destructive hover:bg-destructive/10 hover:text-destructive">
+                                        Revoke
+                                    </Button>
+                                </form>
                             </>
                         )}
                         {member.status === 'joined' && member.role !== 'owner' && <Badge variant="secondary">Joined</Badge>}
@@ -204,16 +211,31 @@ Decline if not.`;
                 <CardTitle className="flex items-center gap-2"><Share2 /> Group & Broadcast Invite</CardTitle>
                 <CardDescription>Use this permanent link for large groups or when you don't have phone numbers (e.g. WhatsApp community, church group). It does not expire.</CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-col sm:flex-row items-center justify-between gap-4">
-                <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
-                    {`${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}`}
-                </p>
-                <Button variant="outline" asChild className="w-full sm:w-auto flex-shrink-0">
-                    <Link href={communityWhatsappLink} target="_blank">
-                        <Share2 className="mr-2 h-4 w-4" />
-                        Share to Community
-                    </Link>
-                </Button>
+            <CardContent className="flex flex-col gap-4">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+                  <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
+                      {`${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}`}
+                  </p>
+                  <Button variant="outline" asChild className="w-full sm:w-auto flex-shrink-0">
+                      <Link href={communityWhatsappLink} target="_blank">
+                          <Share2 className="mr-2 h-4 w-4" />
+                          Share to Community
+                      </Link>
+                  </Button>
+              </div>
+              <div className="border-t pt-4">
+                <form action={regenerateCommunityInvite} className="flex items-center justify-between">
+                    <div>
+                        <p className="text-sm font-medium">Revoke this link</p>
+                        <p className="text-xs text-muted-foreground">If this link is being misused, you can revoke it and generate a new one.</p>
+                    </div>
+                    <Input type="hidden" name="groupId" value={group.id} />
+                    <Button variant="destructive" type="submit">
+                        <RefreshCw className="mr-2 h-4 w-4" />
+                        Regenerate
+                    </Button>
+                </form>
+              </div>
             </CardContent>
           </Card>
           
