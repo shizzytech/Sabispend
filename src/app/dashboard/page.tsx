@@ -36,36 +36,6 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
   if (isGuest && !continueAsGuest) {
     redirect('/upgrade');
   }
-  
-  // If it IS a logged-in user, ensure their participant profile is up-to-date.
-  if (user) {
-    const { error: participantError } = await supabase
-      .from('participants')
-      .upsert({
-          user_id: user.id,
-          display_name: user.user_metadata.full_name || user.email,
-          avatar_url: user.user_metadata.avatar_url,
-          phone_hash: user.email!, // Using email as a unique identifier for authenticated users
-      }, { onConflict: 'user_id' });
-
-    if (participantError && participantError.code !== '23505') { // 23505 is unique_violation
-        console.error('Error ensuring participant profile:', participantError);
-        return (
-            <div className="flex min-h-screen w-full flex-col">
-                <Header />
-                <main className="flex-1 flex items-center justify-center p-4">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>An Error Occurred</CardTitle>
-                            <CardDescription>Could not create or retrieve your user profile. Please try again later.</CardDescription>
-                        </CardHeader>
-                    </Card>
-                </main>
-            </div>
-        )
-    }
-  }
-
 
   const currentParticipantId = participant.id;
   const currentUserName = participant.display_name || 'Friend';
