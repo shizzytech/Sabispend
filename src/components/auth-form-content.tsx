@@ -18,7 +18,7 @@ export default function AuthFormContent() {
   const [view, setView] = useState<'sign-in' | 'create-profile-options' | 'create-profile-email'>('sign-in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
+  const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(callbackError || '');
@@ -57,7 +57,7 @@ export default function AuthFormContent() {
       options: {
         emailRedirectTo: `${location.origin}/auth/callback`,
         data: {
-          phone: phoneNumber,
+          full_name: fullName,
         },
       },
     });
@@ -171,6 +171,18 @@ export default function AuthFormContent() {
   
   const createProfileEmailView = (
     <form onSubmit={handleSignUp} className="space-y-4">
+       <div className="space-y-2">
+        <Label htmlFor="full-name">Full Name</Label>
+        <Input 
+          id="full-name" 
+          type="text" 
+          placeholder="e.g. Bisi Adebayo" 
+          value={fullName}
+          onChange={e => setFullName(e.target.value)}
+          required
+          disabled={loading}
+        />
+      </div>
       <div className="space-y-2">
         <Label htmlFor="email">Email</Label>
         <Input 
@@ -193,18 +205,6 @@ export default function AuthFormContent() {
           onChange={e => setPassword(e.target.value)}
           required
           minLength={6}
-          disabled={loading}
-        />
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="phone">Phone Number</Label>
-        <Input 
-          id="phone" 
-          type="tel" 
-          placeholder="+234 801 234 5678" 
-          value={phoneNumber}
-          onChange={e => setPhoneNumber(e.target.value)}
-          required
           disabled={loading}
         />
       </div>

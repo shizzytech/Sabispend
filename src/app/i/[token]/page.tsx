@@ -9,68 +9,27 @@ export default async function UniversalInvitePage({ params }: { params: { token:
   const supabase = createClient();
   const { token } = params;
 
-  // --- 1. Check for a direct, single-person invite ---
-  const { data: directInvite } = await supabase
-    .from('group_members')
+  // --- Check for an invite in the invites table ---
+  const { data: invite } = await supabase
+    .from('invites')
     .select(`
-        status,
-        invite_expires_at,
+        *,
         groups (id, name),
-        participants!group_members_invited_by_fkey (display_name)
+        users!invites_invited_by_fkey (display_name)
     `)
-    .eq('invite_token', token)
+    .eq('token', token)
     .maybeSingle();
 
-  if (directInvite && directInvite.groups) {
-    // Logic from original /invite/[token] page
-    if (directInvite.invite_expires_at && new Date(directInvite.invite_expires_at) < new Date()) {
-      return (
+  if (!invite || !invite.groups) {
+    return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
             <Card className="w-full max-w-sm">
                 <CardHeader>
-                    <CardTitle>This invite has expired</CardTitle>
+                    <CardTitle>This link doesn’t look right</CardTitle>
                 </CardHeader>
                 <CardContent>
                     <p className="text-muted-foreground">
-                        The invite link for {directInvite.groups.name} is no longer active.
-                    </p>
-                    <p className="text-sm mt-4">Ask the group admin to resend a new invite.</p>
-                </CardContent>
-            </Card>
-        </div>
-      );
-    }
-    
-    if (directInvite.status !== 'pending') {
-      if (directInvite.status === 'joined') {
-        return (
-            <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
-                <Card className="w-full max-w-sm">
-                    <CardHeader>
-                        <CardTitle>You’re already part of this group</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-muted-foreground">
-                            You’ve already joined {directInvite.groups.name}.
-                        </p>
-                        <Button asChild className="mt-6 w-full">
-                            <Link href={`/groups/${directInvite.groups.id}`}>Go to Group</Link>
-                        </Button>
-                    </CardContent>
-                </Card>
-            </div>
-        );
-      }
-      
-      return (
-        <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
-            <Card className="w-full max-w-sm">
-                <CardHeader>
-                    <CardTitle>This invite has already been used</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <p className="text-muted-foreground">
-                        This invitation has already been accepted or declined.
+                        It may be broken or already used. Ask the person who invited you to resend it.
                     </p>
                     <Button asChild className="mt-6 w-full">
                         <Link href="/">Go to Homepage</Link>
@@ -79,11 +38,53 @@ export default async function UniversalInvitePage({ params }: { params: { token:
             </Card>
         </div>
       );
-    }
-    
-    const group = directInvite.groups;
-    const inviter = directInvite.participants;
+  }
 
+  // Handle expired invites
+  if (invite.expires_at && new Date(invite.expires_at) < new Date()) {
+      await supabase.from('invites').update({ status: 'expired' }).eq('id', invite.id);
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
+            <Card className="w-full max-w-sm">
+                <CardHeader>
+                    <CardTitle>This invite has expired</CardTitle>
+                </CardHeader>
+                <CardContent>
+                    <p className="text-muted-foreground">
+                        The invite link for {invite.groups.name} is no longer active.
+                    </p>
+                    <p className="text-sm mt-4">Ask the group admin to resend a new invite.</p>
+                </CardContent>
+            </Card>
+        </div>
+      );
+    }
+  
+  // Handle already used invites
+  if (invite.status !== 'active') {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
+            <Card className="w-full max-w-sm">
+                <CardHeader>
+                    <CardTitle>This invite has already been used</CardTitle>
+                </CardHeader>
+                <CardContent>
+                    <p className="text-muted-foreground">
+                        This invitation has already been {invite.status}.
+                    </p>
+                    <Button asChild className="mt-6 w-full">
+                        <Link href="/dashboard">Go to Dashboard</Link>
+                    </Button>
+                </CardContent>
+            </Card>
+        </div>
+      );
+    }
+
+  // --- Direct Invite Flow ---
+  if (invite.invite_type === 'direct') {
+    const group = invite.groups;
+    const inviter = invite.users;
     return (
         <InviteFlow 
             token={token}
@@ -93,54 +94,43 @@ export default async function UniversalInvitePage({ params }: { params: { token:
     );
   }
 
-  // --- 2. Check for a group broadcast invite ---
-  const { data: groupData } = await supabase
-    .from('groups')
-    .select('id, name, created_by')
-    .eq('invite_code', token.toUpperCase())
-    .maybeSingle();
-  
-  if (groupData) {
-    const { data: creatorData } = await supabase
-      .from('participants')
-      .select('display_name')
-      .eq('user_id', groupData.created_by)
+  // --- Group Invite Flow ---
+  if (invite.invite_type === 'group') {
+     const { data: ownerData } = await supabase
+      .from('groups')
+      .select('users (display_name)')
+      .eq('id', invite.group_id)
       .single();
 
     const { count: memberCount } = await supabase
       .from('group_members')
       .select('*', { count: 'exact', head: true })
-      .eq('group_id', groupData.id);
+      .eq('group_id', invite.group_id);
 
-    const group = {
-        id: groupData.id,
-        name: groupData.name,
-        creatorName: creatorData?.display_name || 'A user',
+    const groupInfo = {
+        id: invite.group_id,
+        name: invite.groups.name,
+        creatorName: (ownerData?.users as any)?.display_name || 'A user',
         memberCount: memberCount || 0,
-        inviteCode: token.toUpperCase(),
+        token: token,
     };
 
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
-        <JoinGroupForm group={group} />
+        <JoinGroupForm group={groupInfo} />
       </div>
     );
   }
 
-  // --- 3. If neither, it's an invalid link ---
+  // Fallback for invalid invite type
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
         <Card className="w-full max-w-sm">
             <CardHeader>
-                <CardTitle>This link doesn’t look right</CardTitle>
+                <CardTitle>Invalid Invite Type</CardTitle>
             </CardHeader>
             <CardContent>
-                <p className="text-muted-foreground">
-                    It may be broken or already used. Ask the person who invited you to resend it.
-                </p>
-                <Button asChild className="mt-6 w-full">
-                    <Link href="/">Go to Homepage</Link>
-                </Button>
+                <p className="text-muted-foreground">This invite link is not configured correctly.</p>
             </CardContent>
         </Card>
     </div>

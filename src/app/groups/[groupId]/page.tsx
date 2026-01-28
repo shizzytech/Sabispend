@@ -10,10 +10,10 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import GentleReminderForm from "@/components/gentle-reminder-form";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { requireParticipant } from "@/lib/auth/require-user";
+import { requireUser, requireAuthUser } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
 
-type Participant = {
+type User = {
     id: string;
     display_name: string | null;
     avatar_url: string | null;
@@ -22,7 +22,7 @@ type Participant = {
 type ExpenseSplit = {
     id: string;
     expense_id: string;
-    participant_id: string;
+    user_id: string;
     amount: number;
     is_paid: boolean;
     paid_at: string | null;
@@ -33,26 +33,26 @@ type Expense = {
     group_id: string;
     description: string;
     amount: number;
-    paid_by_participant_id: string;
+    paid_by_user_id: string;
     category: string | null;
     date: string;
     is_pay_when_you_can: boolean;
     created_at: string;
     expense_splits: ExpenseSplit[];
-    participants: Participant | null; // Payer info
+    users: User | null; // Payer info
 };
 
 export default async function GroupPage({ params, searchParams }: { params: { groupId: string }, searchParams?: { [key: string]: string | string[] | undefined } }) {
-  const currentParticipant = await requireParticipant();
+  const currentUser = await requireUser();
   const supabase = createClient();
   const isNewMember = searchParams?.new_member === 'true';
 
-  // Security: Check if current participant is a member of this group
+  // Security: Check if current user is a member of this group
   const { count: memberCheck } = await supabase
     .from('group_members')
     .select('*', { count: 'exact', head: true })
     .eq('group_id', params.groupId)
-    .eq('participant_id', currentParticipant.id);
+    .eq('user_id', currentUser.id);
 
   if (memberCheck === 0) {
     notFound();
@@ -60,7 +60,7 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
 
   const { data: groupData, error: groupError } = await supabase
     .from('groups')
-    .select('id, name, icon_url, created_by')
+    .select('id, name, icon_url, owner_id')
     .eq('id', params.groupId)
     .single();
 
@@ -70,18 +70,18 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
   
   const { data: membersData } = await supabase
     .from('group_members')
-    .select(`participants (id, display_name, avatar_url)`)
+    .select(`users (id, display_name, avatar_url)`)
     .eq('group_id', params.groupId);
 
-  const members: Participant[] = membersData?.map(m => m.participants as Participant) ?? [];
-  const participantMap = new Map(members.map(p => [p.id, p]));
+  const members: User[] = membersData?.map(m => m.users as User) ?? [];
+  const userMap = new Map(members.map(p => [p.id, p]));
 
   const { data: expensesData } = await supabase
     .from('expenses')
     .select(`
         *,
         expense_splits(*),
-        participants!expenses_paid_by_participant_id_fkey (id, display_name, avatar_url)
+        users!expenses_paid_by_user_id_fkey (id, display_name, avatar_url)
     `)
     .eq('group_id', params.groupId)
     .order('date', { ascending: false });
@@ -97,9 +97,9 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
   expenses.forEach(expense => {
     expense.expense_splits.forEach(split => {
       if (!split.is_paid) {
-        if (split.participant_id !== expense.paid_by_participant_id) {
-            memberBalances[expense.paid_by_participant_id] += split.amount;
-            memberBalances[split.participant_id] -= split.amount;
+        if (split.user_id !== expense.paid_by_user_id) {
+            memberBalances[expense.paid_by_user_id] += split.amount;
+            memberBalances[split.user_id] -= split.amount;
         }
       }
     });
@@ -111,8 +111,7 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
   }));
 
   // Check if the current viewer is the group owner
-  const { data: { user } } = await supabase.auth.getUser();
-  const isOwner = user ? groupData.created_by === user.id : false;
+  const isOwner = groupData.owner_id === currentUser.id;
 
   const getInitials = (name: string | null) => {
     return name?.split(' ').map(n => n[0]).join('') || 'U';
@@ -168,7 +167,7 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
                         {expenses.length > 0 ? (
                            <div className="space-y-4">
                              {expenses.map(expense => {
-                                const payer = expense.participants;
+                                const payer = expense.users;
                                 return (
                                   <Card key={expense.id}>
                                     <CardHeader>
@@ -176,7 +175,7 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
                                         <div>
                                           <CardTitle className="text-lg">{expense.description}</CardTitle>
                                           <CardDescription>
-                                            Paid by {payer?.id === currentParticipant.id ? 'you' : payer?.display_name} on {new Date(expense.date).toLocaleDateString()}
+                                            Paid by {payer?.id === currentUser.id ? 'you' : payer?.display_name} on {new Date(expense.date).toLocaleDateString()}
                                           </CardDescription>
                                         </div>
                                         <div className="text-right">
@@ -189,8 +188,8 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
                                       <Separator className="my-2"/>
                                       <ul className="space-y-2 text-sm mt-4">
                                         {expense.expense_splits.map(split => {
-                                          const member = participantMap.get(split.participant_id);
-                                          if (!member || split.participant_id === expense.paid_by_participant_id) return null;
+                                          const member = userMap.get(split.user_id);
+                                          if (!member || split.user_id === expense.paid_by_user_id) return null;
                                           
                                           return (
                                             <li key={split.id} className="flex items-center justify-between p-2 rounded-md bg-background">
@@ -199,14 +198,14 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
                                                   <AvatarImage src={member.avatar_url || undefined} />
                                                   <AvatarFallback>{getInitials(member.display_name)}</AvatarFallback>
                                                 </Avatar>
-                                                <span>{member.id === currentParticipant.id ? 'Your' : `${member.display_name}'s`} share is ₦{split.amount.toLocaleString()}</span>
+                                                <span>{member.id === currentUser.id ? 'Your' : `${member.display_name}'s`} share is ₦{split.amount.toLocaleString()}</span>
                                               </div>
                                               {split.is_paid ? (
                                                 <Badge variant="outline" className="text-primary border-primary/30">Paid</Badge>
                                               ) : (
                                                 <div className="flex items-center gap-2">
                                                     <Badge variant="secondary">Pending</Badge>
-                                                    {(isOwner || currentParticipant.id === expense.paid_by_participant_id) && (
+                                                    {(isOwner || currentUser.id === expense.paid_by_user_id) && (
                                                         <Dialog>
                                                         <DialogTrigger asChild>
                                                             <Button variant="ghost" size="sm"><Handshake className="h-4 w-4 mr-1"/>Send Reminder</Button>
@@ -267,7 +266,7 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
                                     <AvatarImage src={member.avatar_url || undefined}/>
                                     <AvatarFallback>{getInitials(member.display_name)}</AvatarFallback>
                                 </Avatar>
-                                <span>{member.id === currentParticipant.id ? 'You' : member.display_name}</span>
+                                <span>{member.id === currentUser.id ? 'You' : member.display_name}</span>
                                </div>
                                 <span className={`font-medium ${member.balance > 0 ? 'text-primary' : member.balance < 0 ? 'text-amber-600' : 'text-muted-foreground'}`}>
                                     {member.balance > 0 ? `Gets back ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Pending: ₦${Math.abs(member.balance).toLocaleString()}` : 'All clear'}

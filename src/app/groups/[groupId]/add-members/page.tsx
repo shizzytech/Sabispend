@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import Link from "next/link";
 import { Share2, UserPlus, ArrowRight, RefreshCw } from "lucide-react";
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/auth/require-user";
+import { requireAuthUser } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
 import { inviteMember, revokeDirectInvite, regenerateCommunityInvite } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
@@ -21,16 +21,16 @@ const getInitials = (name: string | null) => {
 
 export default async function AddMembersPage({ params }: { params: { groupId: string } }) {
   noStore();
-  const user = await requireUser();
+  const authUser = await requireAuthUser();
   const supabase = createClient();
 
-  const { data: participant } = await supabase
-    .from('participants')
+  const { data: user } = await supabase
+    .from('users')
     .select('display_name')
-    .eq('user_id', user.id)
+    .eq('auth_id', authUser.id)
     .single();
 
-  const inviterName = participant?.display_name?.split(' ')[0] || 'A friend';
+  const inviterName = user?.display_name?.split(' ')[0] || 'A friend';
 
   const { data: group, error: groupError } = await supabase
     .from('groups')
@@ -52,12 +52,12 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
 
   const { data: joinedMembersData } = await supabase
     .from('group_members')
-    .select('role, participants (id, display_name, avatar_url)')
+    .select('role, users (id, display_name, avatar_url)')
     .eq('group_id', params.groupId);
 
   const { data: pendingInvitesData } = await supabase
     .from('invites')
-    .select('token, role, status, participants!invites_target_participant_id_fkey(id, display_name, avatar_url)')
+    .select('token, role, status, users!invites_target_user_id_fkey(id, display_name, avatar_url)')
     .eq('group_id', params.groupId)
     .eq('invite_type', 'direct')
     .in('status', ['active', 'declined']);
@@ -65,14 +65,14 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
   const joinedMembers = joinedMembersData?.map(m => ({
     status: 'joined',
     role: m.role,
-    ...(m.participants || {})
+    ...(m.users || {})
   })) || [];
 
   const pendingMembers = pendingInvitesData?.map(i => ({
     status: i.status,
     role: i.role,
     invite_token: i.token,
-    ...(i.participants || {})
+    ...(i.users || {})
   })) || [];
   
   const allDisplayMembers = [...joinedMembers, ...pendingMembers];

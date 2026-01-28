@@ -1,11 +1,11 @@
 import Header from "@/components/header";
 import { AddExpenseForm } from "@/components/add-expense-form";
 import { notFound } from "next/navigation";
-import { requireParticipant } from "@/lib/auth/require-user";
+import { requireUser } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function AddExpensePage({ params }: { params: { groupId: string } }) {
-  const participant = await requireParticipant();
+  const user = await requireUser();
   const supabase = createClient();
 
   // Membership check
@@ -13,7 +13,7 @@ export default async function AddExpensePage({ params }: { params: { groupId: st
     .from('group_members')
     .select('*', { count: 'exact', head: true })
     .eq('group_id', params.groupId)
-    .eq('participant_id', participant.id);
+    .eq('user_id', user.id);
 
   if (memberCheck === 0) {
     notFound();
@@ -25,7 +25,7 @@ export default async function AddExpensePage({ params }: { params: { groupId: st
         id,
         name,
         group_members (
-            participants ( id, display_name )
+            users ( id, display_name )
         )
     `)
     .eq('id', params.groupId)
@@ -40,8 +40,8 @@ export default async function AddExpensePage({ params }: { params: { groupId: st
     id: groupData.id,
     name: groupData.name,
     members: groupData.group_members.map(m => ({
-        id: m.participants!.id,
-        name: m.participants!.display_name || 'Unknown User',
+        id: m.users!.id,
+        name: m.users!.display_name || 'Unknown User',
         avatarUrl: '', // Not needed for this form
         email: '' // Not needed for this form
     }))

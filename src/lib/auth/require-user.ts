@@ -1,9 +1,16 @@
+'use server';
+
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { cookies } from 'next/headers'
 import crypto from 'crypto';
 
-export async function requireUser() {
+/**
+ * Requires a user to be authenticated with Supabase Auth.
+ * If not, redirects to the /login page.
+ * @returns The authenticated Supabase user.
+ */
+export async function requireAuthUser() {
   const supabase = createClient()
 
   const {
@@ -17,69 +24,80 @@ export async function requireUser() {
   return user
 }
 
-export async function getCurrentParticipant() {
+/**
+ * Gets the canonical user profile for the current visitor.
+ * This function is the single source of truth for identifying a user.
+ * It handles authenticated users, guests with a cookie, and creating new user profiles.
+ * @returns The user profile from the `users` table, or null if not identifiable.
+ */
+export async function getCurrentUser() {
     const cookieStore = cookies();
     const supabase = createClient();
 
     // Priority 1: Authenticated Supabase User
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-        // An authenticated user's identity is canonical. Find their app-specific participant profile.
-        const { data: participant } = await supabase
-            .from('participants')
+    const { data: { user: authUser } } = await supabase.auth.getUser();
+    if (authUser) {
+        // An authenticated user's identity is canonical. Find their app-specific user profile.
+        const { data: user } = await supabase
+            .from('users')
             .select('id, display_name')
-            .eq('user_id', user.id)
+            .eq('auth_id', authUser.id)
             .single();
 
-        if (participant) {
-            return participant; // Found the linked profile.
+        if (user) {
+            return user; // Found the linked profile.
         }
 
-        // If no participant profile exists for this user, it's their first time interacting
+        // If no user profile exists for this auth user, it's their first time interacting
         // with data-related features after signing up. Create it now.
-        const phoneHash = user.phone 
-            ? crypto.createHash('sha256').update(user.phone).digest('hex') 
-            : crypto.createHash('sha256').update(user.id).digest('hex'); // Fallback for users without phone
+        const phoneHash = authUser.phone 
+            ? crypto.createHash('sha256').update(authUser.phone).digest('hex') 
+            : crypto.createHash('sha256').update(authUser.id).digest('hex'); // Fallback for users without phone
 
-        const { data: newParticipant, error: createError } = await supabase
-            .from('participants')
+        const { data: newUser, error: createError } = await supabase
+            .from('users')
             .insert({
-                user_id: user.id,
-                display_name: user.user_metadata.full_name || user.email,
-                avatar_url: user.user_metadata.avatar_url,
+                auth_id: authUser.id,
+                display_name: authUser.user_metadata.full_name || authUser.email,
+                avatar_url: authUser.user_metadata.avatar_url,
                 phone_hash: phoneHash,
             })
             .select('id, display_name')
             .single();
 
         if (createError) {
-            console.error("CRITICAL: Failed to create participant for authenticated user:", createError);
+            console.error("CRITICAL: Failed to create user profile for authenticated user:", createError);
             return null; // The user is logged in but cannot be represented in the app.
         }
         
-        return newParticipant;
+        return newUser;
     }
 
     // Priority 2: Guest user identified by a cookie
-    const participantId = cookieStore.get('participant_id')?.value;
-    if (participantId) {
-        const { data: participant } = await supabase
-            .from('participants')
+    const userId = cookieStore.get('user_id')?.value;
+    if (userId) {
+        const { data: user } = await supabase
+            .from('users')
             .select('id, display_name')
-            .eq('id', participantId)
+            .eq('id', userId)
             .single();
-        if (participant) return participant;
+        if (user) return user;
     }
     
-    // No user or participant could be identified.
+    // No user could be identified.
     return null;
 }
 
-export async function requireParticipant() {
-    const participant = await getCurrentParticipant();
-    if (!participant) {
-        // If we can't identify a user or a participant, they need to log in or join a group.
+/**
+ * Requires a user (guest or authenticated) to be identifiable.
+ * If not, redirects to the /login page.
+ * @returns The user profile from the `users` table.
+ */
+export async function requireUser() {
+    const user = await getCurrentUser();
+    if (!user) {
+        // If we can't identify a user, they need to log in or join a group.
         redirect('/login'); 
     }
-    return participant;
+    return user;
 }

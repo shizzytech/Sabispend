@@ -1,4 +1,3 @@
-
 'use client';
 
 import * as React from 'react';
@@ -13,7 +12,7 @@ import Link from 'next/link';
 import { ChevronRight, Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
-import type { User } from '@supabase/supabase-js';
+import type { User as AuthUser } from '@supabase/supabase-js';
 
 type GroupWithMemberCount = {
   id: string;
@@ -22,40 +21,40 @@ type GroupWithMemberCount = {
 };
 
 type SettingsFormProps = {
-  user: User;
+  authUser: AuthUser;
   userGroups: GroupWithMemberCount[];
-  participantId: string;
+  userId: string;
 }
 
-export function SettingsForm({ user, userGroups: initialGroups, participantId }: SettingsFormProps) {
+export function SettingsForm({ authUser, userGroups: initialGroups, userId }: SettingsFormProps) {
   const { toast } = useToast();
   const router = useRouter();
   const supabase = createClient();
   
-  const [name, setName] = React.useState(user.user_metadata.full_name || '');
+  const [name, setName] = React.useState(authUser.user_metadata.full_name || '');
   const [userGroups, setUserGroups] = React.useState(initialGroups);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isDeleting, setIsDeleting] = React.useState(false);
 
   const handleSaveChanges = async () => {
     setIsSaving(true);
-    const { error } = await supabase.auth.updateUser({
+    const { error: authError } = await supabase.auth.updateUser({
       data: { full_name: name }
     });
     
-    // Also update the participant display_name
-    const { error: participantError } = await supabase
-        .from('participants')
+    // Also update the user display_name
+    const { error: userError } = await supabase
+        .from('users')
         .update({ display_name: name })
-        .eq('user_id', user.id);
+        .eq('auth_id', authUser.id);
 
     setIsSaving(false);
 
-    if (error || participantError) {
+    if (authError || userError) {
       toast({
         variant: "destructive",
         title: "Error updating profile",
-        description: error?.message || participantError?.message,
+        description: authError?.message || userError?.message,
       });
     } else {
       toast({
@@ -70,7 +69,7 @@ export function SettingsForm({ user, userGroups: initialGroups, participantId }:
     const { error } = await supabase
         .from('group_members')
         .delete()
-        .match({ group_id: groupId, participant_id: participantId });
+        .match({ group_id: groupId, user_id: userId });
     
     if (error) {
         toast({
@@ -112,7 +111,7 @@ export function SettingsForm({ user, userGroups: initialGroups, participantId }:
           </div>
           <div className="space-y-2">
             <Label htmlFor="email">Email</Label>
-            <Input id="email" value={user.email} disabled />
+            <Input id="email" value={authUser.email} disabled />
             <p className="text-xs text-muted-foreground">Your email address can't be changed.</p>
           </div>
           <Button onClick={handleSaveChanges} disabled={isSaving}>

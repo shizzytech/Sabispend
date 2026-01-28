@@ -19,74 +19,71 @@ export async function GET(request: NextRequest) {
   }
   
   if (data.user) {
-    const user = data.user;
-    let participantLinkedOrExists = false;
+    const authUser = data.user;
+    let userLinkedOrExists = false;
 
     // --- Identity Unification Logic ---
 
-    // Priority 1: Check if a participant profile already exists for this user ID.
-    const { data: existingParticipant } = await supabase
-      .from('participants')
+    // Priority 1: Check if a user profile already exists for this auth ID.
+    const { data: existingUserForAuthId } = await supabase
+      .from('users')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', user.id);
+      .eq('auth_id', authUser.id);
 
-    if (existingParticipant && existingParticipant.count > 0) {
-      participantLinkedOrExists = true;
+    if (existingUserForAuthId && existingUserForAuthId.count > 0) {
+      userLinkedOrExists = true;
     }
 
     // Priority 2: If no profile is linked, try to upgrade a guest account.
-    if (!participantLinkedOrExists) {
-        const guestParticipantId = request.cookies.get('participant_id')?.value;
+    if (!userLinkedOrExists) {
+        const guestUserId = request.cookies.get('user_id')?.value;
         // 2a: Link by guest cookie (user was guest on THIS browser).
-        if (guestParticipantId) {
+        if (guestUserId) {
             const { error: updateError } = await supabase
-                .from('participants')
+                .from('users')
                 .update({ 
-                    user_id: user.id,
-                    display_name: user.user_metadata.full_name || user.email,
-                    avatar_url: user.user_metadata.avatar_url,
+                    auth_id: authUser.id,
+                    display_name: authUser.user_metadata.full_name || authUser.email,
+                    avatar_url: authUser.user_metadata.avatar_url,
                 })
-                .eq('id', guestParticipantId);
+                .eq('id', guestUserId)
+                .is('auth_id', null); // Only claim unlinked guest accounts
 
             if (!updateError) {
-                participantLinkedOrExists = true;
+                userLinkedOrExists = true;
                 // Clean up the guest cookie as the user is now authenticated.
-                const cookieStore = request.cookies.clone();
-                cookieStore.delete('participant_id');
                 const response = NextResponse.redirect(`${origin}/auth/success`);
-                response.cookies.set(cookieStore.get('participant_id')!);
+                response.cookies.delete('user_id');
                 return response;
             }
         }
         
         // 2b: Link by verified phone number (user was guest on ANY browser).
-        if (!participantLinkedOrExists && user.phone) {
-            const phoneHash = crypto.createHash('sha256').update(user.phone).digest('hex');
+        if (!userLinkedOrExists && authUser.phone) {
+            const phoneHash = crypto.createHash('sha256').update(authUser.phone).digest('hex');
             const { error: updateByPhoneError } = await supabase
-                .from('participants')
+                .from('users')
                 .update({ 
-                    user_id: user.id,
-                    display_name: user.user_metadata.full_name || user.email,
-                    avatar_url: user.user_metadata.avatar_url,
+                    auth_id: authUser.id,
+                    display_name: authUser.user_metadata.full_name || authUser.email,
+                    avatar_url: authUser.user_metadata.avatar_url,
                 })
                 .eq('phone_hash', phoneHash)
-                .is('user_id', null); // IMPORTANT: Only claim unlinked guest accounts
+                .is('auth_id', null); // IMPORTANT: Only claim unlinked guest accounts
 
             if (!updateByPhoneError) {
-                participantLinkedOrExists = true;
+                userLinkedOrExists = true;
             }
         }
     }
 
     // --- Redirection Logic ---
     
-    // If a profile was just linked, or if this is a brand new user who was never a guest,
-    // redirect to the success page. The profile will be created on their first dashboard visit.
-    if (participantLinkedOrExists || !existingParticipant) {
-       return NextResponse.redirect(`${origin}/auth/success`);
-    }
+    // Redirect to the success page, which will then send them to the dashboard.
+    // This ensures the profile is created/linked before they hit a data-dependent page.
+    return NextResponse.redirect(`${origin}/auth/success`);
   }
 
-  // Fallback for returning users who already have a profile.
+  // Fallback for errors or if no user data is returned.
   return NextResponse.redirect(`${origin}/dashboard`);
 }

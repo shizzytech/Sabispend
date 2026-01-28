@@ -8,14 +8,14 @@ export default async function DeclineInvitePage({ params }: { params: { token: s
   const supabase = createClient();
 
   const { data: invite, error } = await supabase
-    .from('group_members')
+    .from('invites')
     .select(`
         status,
-        invite_expires_at,
+        expires_at,
         groups (id, name),
-        participants!group_members_invited_by_fkey (display_name)
+        users!invites_invited_by_fkey (display_name)
     `)
-    .eq('invite_token', params.token)
+    .eq('token', params.token)
     .single();
 
   if (error || !invite || !invite.groups) {
@@ -38,7 +38,7 @@ export default async function DeclineInvitePage({ params }: { params: { token: s
     );
   }
   
-  if (invite.invite_expires_at && new Date(invite.invite_expires_at) < new Date()) {
+  if (invite.expires_at && new Date(invite.expires_at) < new Date()) {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
             <Card className="w-full max-w-sm">
@@ -56,7 +56,7 @@ export default async function DeclineInvitePage({ params }: { params: { token: s
       );
   }
   
-  if (invite.status !== 'pending') {
+  if (invite.status !== 'active') {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
             <Card className="w-full max-w-sm">
@@ -77,7 +77,7 @@ export default async function DeclineInvitePage({ params }: { params: { token: s
   }
 
   const group = invite.groups;
-  const inviter = invite.participants;
+  const inviter = invite.users;
 
   return (
     <DeclineFlow 

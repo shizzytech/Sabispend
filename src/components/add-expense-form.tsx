@@ -41,7 +41,7 @@ import { addExpense } from "@/app/actions";
 const formSchema = z.object({
   description: z.string().min(1, "Please enter a description."),
   amount: z.coerce.number({ required_error: "Please enter an amount." }).min(0.01, "Amount must be greater than 0."),
-  paidBy: z.string({ required_error: "Please select who paid." }), // This will be participant_id
+  paidBy: z.string({ required_error: "Please select who paid." }), // This will be user_id
   category: z.string({ required_error: "Please select a category." }),
   splitType: z.enum(["equal", "custom"], {
     required_error: "You need to select a split type.",

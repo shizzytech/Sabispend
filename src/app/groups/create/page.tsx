@@ -1,9 +1,9 @@
 import Header from "@/components/header";
 import { CreateGroupForm } from "@/components/create-group-form";
-import { requireUser } from "@/lib/auth/require-user";
+import { requireAuthUser } from "@/lib/auth/require-user";
 
 export default async function CreateGroupPage() {
-  await requireUser();
+  await requireAuthUser();
 
   return (
     <div className="flex min-h-screen w-full flex-col">

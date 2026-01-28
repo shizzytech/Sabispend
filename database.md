@@ -5,8 +5,8 @@ This document outlines the database schema and system architecture for the Ajo P
 ## Core Principles
 
 - **Group Creator**: A fully authenticated user who signs in (e.g., via email/Google). They have full permissions over the groups they create.
-- **Group Members**: Lightweight "participant" identities, created automatically when they join via an invite link. They do not need a full account to participate.
-- **Identifier**: A participant's phone number is used as their unique identifier, but it is never stored directly. Instead, a deterministic hash of the phone number is used.
+- **Group Members**: Lightweight "user" identities, created automatically when they join via an invite link. They do not need a full account to participate.
+- **Identifier**: A user's phone number is used as their unique identifier, but it is never stored directly. Instead, a deterministic hash of the phone number is used.
 - **No Friction for Members**: No OTP, no passwords, and no traditional sign-up process for members.
 
 ---

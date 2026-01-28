@@ -11,19 +11,19 @@ import Link from 'next/link';
 import { List } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { requireParticipant } from '@/lib/auth/require-user';
+import { requireUser } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
 
 export default async function HistoryPage() {
-  const participant = await requireParticipant();
+  const user = await requireUser();
   const supabase = createClient();
-  const currentParticipantId = participant.id;
+  const currentUserId = user.id;
 
   // Get groups the user is a member of
   const { data: groupMemberships } = await supabase
     .from('group_members')
     .select('group_id')
-    .eq('participant_id', currentParticipantId);
+    .eq('user_id', currentUserId);
 
   if (!groupMemberships || groupMemberships.length === 0) {
       // Handle case where user is not in any groups yet.
@@ -56,7 +56,7 @@ export default async function HistoryPage() {
         *,
         expense_splits(*),
         groups (id, name),
-        participants (id, display_name)
+        users (id, display_name)
       `)
       .in('group_id', groupIds)
       .order('date', { ascending: false });
@@ -83,10 +83,10 @@ export default async function HistoryPage() {
           {relevantExpenses && relevantExpenses.length > 0 ? (
             <div className="space-y-6">
               {relevantExpenses.map(expense => {
-                const userSplit = expense.expense_splits.find(s => s.participant_id === currentParticipantId);
+                const userSplit = expense.expense_splits.find(s => s.user_id === currentUserId);
 
                 // Only show transactions relevant to the user
-                if (!userSplit && expense.paid_by_participant_id !== currentParticipantId) {
+                if (!userSplit && expense.paid_by_user_id !== currentUserId) {
                     return null;
                 }
 
@@ -102,11 +102,11 @@ export default async function HistoryPage() {
                         </div>
                         <div className="text-right">
                           <p className="font-bold text-lg">₦{expense.amount.toLocaleString()}</p>
-                           <p className="text-sm text-muted-foreground">Paid by {expense.paid_by_participant_id === currentParticipantId ? 'you' : expense.participants?.display_name || 'Someone'}</p>
+                           <p className="text-sm text-muted-foreground">Paid by {expense.paid_by_user_id === currentUserId ? 'you' : expense.users?.display_name || 'Someone'}</p>
                         </div>
                       </div>
                     </CardHeader>
-                    {userSplit && userSplit.participant_id !== expense.paid_by_participant_id && (
+                    {userSplit && userSplit.user_id !== expense.paid_by_user_id && (
                       <CardContent>
                         <Separator className="my-2"/>
                         <div className="flex items-center justify-between text-sm mt-4">

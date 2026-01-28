@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
-import { getCurrentParticipant, requireUser } from '@/lib/auth/require-user';
+import { getCurrentUser, requireAuthUser } from '@/lib/auth/require-user';
 
 const MAX_GROUP_MEMBERS = 100;
 
@@ -23,17 +23,17 @@ interface CreateGroupValues {
 
 export async function createGroup(values: CreateGroupValues) {
     const supabase = createClient();
-    const user = await requireUser();
+    const authUser = await requireAuthUser();
 
-    // 1. Get creator's participant ID from their user ID
-    const { data: participant, error: participantError } = await supabase
-        .from('participants')
+    // 1. Get creator's canonical user ID from their auth ID
+    const { data: user, error: userError } = await supabase
+        .from('users')
         .select('id')
-        .eq('user_id', user.id)
+        .eq('auth_id', authUser.id)
         .single();
     
-    if (participantError || !participant) {
-        return { error: "Could not find your participant profile. Please visit the dashboard first to create one." };
+    if (userError || !user) {
+        return { error: "Could not find your user profile. Please visit the dashboard first to create one." };
     }
 
     // 2. Create the group
@@ -42,7 +42,7 @@ export async function createGroup(values: CreateGroupValues) {
         .insert({
             name: values.name,
             icon_url: values.iconUrl,
-            created_by: user.id,
+            owner_id: user.id, // Use canonical user ID
         })
         .select('id')
         .single();
@@ -59,7 +59,7 @@ export async function createGroup(values: CreateGroupValues) {
         .insert({
             token: groupInviteToken,
             group_id: newGroup.id,
-            invited_by: participant.id,
+            invited_by: user.id,
             invite_type: 'group',
             role: 'member',
             status: 'active',
@@ -75,7 +75,7 @@ export async function createGroup(values: CreateGroupValues) {
     // 4. Add creator as the first member
     const { error: memberError } = await supabase.from('group_members').insert({
         group_id: newGroup.id,
-        participant_id: participant.id,
+        user_id: user.id,
         role: 'owner',
     });
     
@@ -92,7 +92,7 @@ export async function createGroup(values: CreateGroupValues) {
 
 export async function inviteMember(formData: FormData) {
     const supabase = createClient();
-    const inviter = await getCurrentParticipant();
+    const inviter = await getCurrentUser();
 
     const phone = formData.get('phone') as string;
     const name = formData.get('name') as string;
@@ -105,27 +105,27 @@ export async function inviteMember(formData: FormData) {
     }
 
     const phoneHash = crypto.createHash('sha256').update(phone).digest('hex');
-    let { data: participant } = await supabase
-        .from('participants')
+    let { data: user } = await supabase
+        .from('users')
         .select('id, display_name')
         .eq('phone_hash', phoneHash)
         .maybeSingle();
 
-    if (!participant) {
-        const { data: newParticipant, error: newParticipantError } = await supabase
-            .from('participants')
+    if (!user) {
+        const { data: newUser, error: newUserError } = await supabase
+            .from('users')
             .insert({ phone_hash: phoneHash, display_name: name })
             .select('id, display_name')
             .single();
 
-        if (newParticipantError || !newParticipant) {
-            console.error("Error creating new participant for invite:", newParticipantError);
+        if (newUserError || !newUser) {
+            console.error("Error creating new user for invite:", newUserError);
             return { error: "Couldn't create a profile for that phone number." };
         }
-        participant = newParticipant;
+        user = newUser;
     }
     
-    if (!participant) {
+    if (!user) {
       return { error: "Could not find or create a profile for that phone number." };
     }
 
@@ -133,18 +133,18 @@ export async function inviteMember(formData: FormData) {
         .from('group_members')
         .select('id')
         .eq('group_id', groupId)
-        .eq('participant_id', participant.id)
+        .eq('user_id', user.id)
         .maybeSingle();
     
     if (existingMember) {
-        return { error: `${participant.display_name || 'This user'} is already in the group.` };
+        return { error: `${user.display_name || 'This user'} is already in the group.` };
     }
 
     const { data: existingInvite } = await supabase
         .from('invites')
         .select('status')
         .eq('group_id', groupId)
-        .eq('target_participant_id', participant.id)
+        .eq('target_user_id', user.id)
         .eq('status', 'active')
         .maybeSingle();
     
@@ -171,7 +171,7 @@ export async function inviteMember(formData: FormData) {
             invited_by: inviter.id,
             invite_type: 'direct',
             max_uses: 1,
-            target_participant_id: participant.id,
+            target_user_id: user.id,
             role: role,
             status: 'active',
             expires_at: expiresISO,
@@ -217,33 +217,33 @@ export async function joinGroup(values: { phoneNumber: string, token: string }) 
     }
 
     const phoneHash = crypto.createHash('sha256').update(values.phoneNumber).digest('hex');
-    let { data: participant } = await supabase
-        .from('participants')
+    let { data: user } = await supabase
+        .from('users')
         .select('id')
         .eq('phone_hash', phoneHash)
         .maybeSingle();
     
-    if (!participant) {
-        const { data: newParticipant, error: participantError } = await supabase
-            .from('participants')
+    if (!user) {
+        const { data: newUser, error: userError } = await supabase
+            .from('users')
             .insert({ phone_hash: phoneHash })
             .select('id')
             .single();
         
-        if (participantError || !newParticipant) {
-            console.error("Error creating participant:", participantError);
+        if (userError || !newUser) {
+            console.error("Error creating user:", userError);
             return { error: "We couldn’t find your profile right now. Please try again." };
         }
-        participant = newParticipant;
+        user = newUser;
     }
     
-    cookieStore.set('participant_id', participant.id, { path: '/', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
+    cookieStore.set('user_id', user.id, { path: '/', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
 
     const { data: existingMember } = await supabase
         .from('group_members')
         .select('id')
         .eq('group_id', groupId)
-        .eq('participant_id', participant.id)
+        .eq('user_id', user.id)
         .maybeSingle();
 
     if (existingMember) {
@@ -255,7 +255,7 @@ export async function joinGroup(values: { phoneNumber: string, token: string }) 
         .from('group_members')
         .insert({
             group_id: groupId,
-            participant_id: participant.id,
+            user_id: user.id,
             role: invite.role,
         });
     
@@ -270,7 +270,7 @@ export async function joinGroup(values: { phoneNumber: string, token: string }) 
       .eq('id', invite.id);
 
     revalidatePath(`/groups/${groupId}`);
-    return { success: true, participantId: participant.id, groupId };
+    return { success: true, userId: user.id, groupId };
 }
 
 
@@ -280,7 +280,7 @@ export async function acceptInvite(token: string) {
 
     const { data: invite, error: inviteError } = await supabase
         .from('invites')
-        .select('id, group_id, target_participant_id, status, expires_at, max_uses, used_count, role')
+        .select('id, group_id, target_user_id, status, expires_at, max_uses, used_count, role')
         .eq('token', token)
         .eq('invite_type', 'direct')
         .single();
@@ -298,7 +298,7 @@ export async function acceptInvite(token: string) {
         return { error: 'This invite has expired.' };
     }
 
-    if (!invite.target_participant_id) {
+    if (!invite.target_user_id) {
         return { error: 'This is not a valid direct invite.' };
     }
 
@@ -315,7 +315,7 @@ export async function acceptInvite(token: string) {
         .from('group_members')
         .insert({
             group_id: invite.group_id,
-            participant_id: invite.target_participant_id,
+            user_id: invite.target_user_id,
             role: invite.role,
         });
         
@@ -336,7 +336,7 @@ export async function acceptInvite(token: string) {
         console.error('Error updating invite status:', updateError);
     }
     
-    cookieStore.set('participant_id', invite.target_participant_id, { path: '/', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
+    cookieStore.set('user_id', invite.target_user_id, { path: '/', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
 
     revalidatePath(`/groups/${invite.group_id}`);
     
@@ -381,7 +381,7 @@ export async function declineInvite(token: string) {
 interface AddExpenseValues {
   description: string;
   amount: number;
-  paidBy: string; // participant_id
+  paidBy: string; // user_id
   category: string;
   groupId: string;
   splits: { userId: string; amount: number }[];
@@ -398,7 +398,7 @@ export async function addExpense(values: AddExpenseValues) {
             group_id: values.groupId,
             description: values.description,
             amount: values.amount,
-            paid_by_participant_id: values.paidBy,
+            paid_by_user_id: values.paidBy,
             category: values.category,
             is_pay_when_you_can: values.isPayWhenYouCan || false,
         })
@@ -413,7 +413,7 @@ export async function addExpense(values: AddExpenseValues) {
     // 2. Prepare and insert expense splits
     const splitsToInsert = values.splits.map(split => ({
         expense_id: newExpense.id,
-        participant_id: split.userId,
+        user_id: split.userId,
         amount: split.amount,
         // The person who paid has their share marked as paid automatically
         is_paid: split.userId === values.paidBy,
@@ -443,10 +443,12 @@ export async function revokeDirectInvite(formData: FormData) {
         return { error: 'Missing required information.' };
     }
     
-    const user = await requireUser();
+    const authUser = await requireAuthUser();
 
-    const { data: group } = await supabase.from('groups').select('created_by').eq('id', groupId).single();
-    if (!group || group.created_by !== user.id) {
+    const { data: group } = await supabase.from('groups').select('owner_id').eq('id', groupId).single();
+    const { data: user } = await supabase.from('users').select('id').eq('auth_id', authUser.id).single();
+    
+    if (!group || !user || group.owner_id !== user.id) {
         return { error: 'You are not authorized to perform this action.' };
     }
 
@@ -473,15 +475,17 @@ export async function regenerateCommunityInvite(formData: FormData) {
         return { error: 'Missing required information.' };
     }
 
-    const user = await requireUser();
-    const inviter = await getCurrentParticipant();
+    const authUser = await requireAuthUser();
+    const inviter = await getCurrentUser();
 
     if (!inviter) {
         return { error: "Could not identify the current user." };
     }
+    
+    const { data: group } = await supabase.from('groups').select('owner_id').eq('id', groupId).single();
+    const { data: user } = await supabase.from('users').select('id').eq('auth_id', authUser.id).single();
 
-    const { data: group } = await supabase.from('groups').select('created_by').eq('id', groupId).single();
-    if (!group || group.created_by !== user.id) {
+    if (!group || !user || group.owner_id !== user.id) {
         return { error: 'You are not authorized to perform this action.' };
     }
     

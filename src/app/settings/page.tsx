@@ -1,5 +1,5 @@
 import Header from '@/components/header';
-import { requireUser } from '@/lib/auth/require-user';
+import { requireAuthUser } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { SettingsForm } from '@/components/settings-form';
@@ -7,17 +7,17 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 
 export default async function SettingsPage() {
-  const user = await requireUser();
+  const authUser = await requireAuthUser();
   const supabase = createClient();
 
-  const { data: participant } = await supabase
-    .from('participants')
+  const { data: user } = await supabase
+    .from('users')
     .select('id')
-    .eq('user_id', user.id)
+    .eq('auth_id', authUser.id)
     .single();
   
-  if (!participant) {
-    // This can happen if the user hasn't visited the dashboard yet to create their participant profile.
+  if (!user) {
+    // This can happen if the user hasn't visited the dashboard yet to create their user profile.
     // Redirecting ensures the profile exists before managing settings.
     redirect('/dashboard');
   }
@@ -31,7 +31,7 @@ export default async function SettingsPage() {
         group_members ( count )
       )
     `)
-    .eq('participant_id', participant.id);
+    .eq('user_id', user.id);
 
   if (error) {
     console.error("Error fetching user groups for settings:", error);
@@ -69,7 +69,7 @@ export default async function SettingsPage() {
             <h1 className="font-headline text-3xl md:text-4xl">Settings</h1>
             <p className="text-muted-foreground">Manage your account and app preferences.</p>
           </div>
-          <SettingsForm user={user} userGroups={userGroups} participantId={participant.id} />
+          <SettingsForm authUser={authUser} userGroups={userGroups} userId={user.id} />
         </div>
       </main>
     </div>

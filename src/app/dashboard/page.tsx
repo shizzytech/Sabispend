@@ -12,44 +12,62 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowDownLeft, ArrowUpRight, PlusCircle, ArrowRight } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
-import type { Group, Expense, ExpenseSplit } from '@/lib/definitions';
+import type { Group } from '@/lib/definitions';
 import { redirect } from 'next/navigation';
-import { getCurrentParticipant } from '@/lib/auth/require-user';
+import { getCurrentUser } from '@/lib/auth/require-user';
 import { GuestUpgradePrompt } from '@/components/guest-upgrade-prompt';
 
-export default async function Dashboard({ searchParams }: { searchParams?: { [key: string]: string | string[] | undefined } }) {
+// Re-exporting Expense and ExpenseSplit with correct FK names for this page
+type Expense = {
+  id: string;
+  group_id: string;
+  description: string;
+  amount: number;
+  paid_by_user_id: string;
+  date: string;
+  expense_splits: ExpenseSplit[];
+};
+
+type ExpenseSplit = {
+  user_id: string;
+  is_paid: boolean;
+  amount: number;
+};
+
+
+export default async function Dashboard({ searchParams }: { searchParams?: { [key:string]: string | string[] | undefined } }) {
   const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { user: authUser } } = await supabase.auth.getUser();
   const continueAsGuest = searchParams?.continue_as_guest === 'true';
 
-  // The layout already called requireParticipant, but we call it again to get the data.
-  const participant = await getCurrentParticipant();
+  // The layout already called requireUser, but we call it again to get the data.
+  const user = await getCurrentUser();
   
-  if (!participant) {
+  if (!user) {
     // This should not happen because of the layout, but as a safeguard:
     redirect('/login');
   }
 
-  const isGuest = !user;
+  const isGuest = !authUser;
 
   // If it's a guest (no user) and they haven't explicitly chosen to continue, show the upgrade page.
   if (isGuest && !continueAsGuest) {
     redirect('/upgrade');
   }
 
-  const currentParticipantId = participant.id;
-  const currentUserName = participant.display_name || 'Friend';
+  const currentUserId = user.id;
+  const currentUserName = user.display_name || 'Friend';
 
   // Fetch groups the user is a member of
   const { data: groupMemberships } = await supabase
     .from('group_members')
     .select('group_id')
-    .eq('participant_id', currentParticipantId);
+    .eq('user_id', currentUserId);
 
   const groupIds = groupMemberships?.map(gm => gm.group_id) || [];
   
   let userGroups: (Group & { member_count: number, expense_count: number })[] = [];
-  let allExpenses: (Expense & { splits: ExpenseSplit[] })[] = [];
+  let allExpenses: Expense[] = [];
 
   if (groupIds.length > 0) {
     const { data: groupsData } = await supabase
@@ -69,8 +87,8 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
         type: 'custom',
         members: [],
         expenses: [],
-        creatorId: g.created_by,
-        inviteCode: g.invite_code || '',
+        creatorId: g.owner_id,
+        inviteCode: '', // This is now in invites table
         member_count: (g.group_members[0] as any)?.count || 0,
         expense_count: (g.expenses[0] as any)?.count || 0,
     })) || [];
@@ -88,17 +106,17 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
 
   allExpenses.forEach(expense => {
     // If the current user paid, they get back from others
-    if (expense.paid_by_participant_id === currentParticipantId) {
+    if (expense.paid_by_user_id === currentUserId) {
       expense.expense_splits.forEach(split => {
-        if (split.participant_id !== currentParticipantId && !split.is_paid) {
+        if (split.user_id !== currentUserId && !split.is_paid) {
           getsBack += split.amount;
         }
       });
     }
 
     // Check splits where the current user is a participant and has a pending share
-    const userSplit = expense.expense_splits.find(split => split.participant_id === currentParticipantId);
-    if (userSplit && expense.paid_by_participant_id !== currentParticipantId && !userSplit.is_paid) {
+    const userSplit = expense.expense_splits.find(split => split.user_id === currentUserId);
+    if (userSplit && expense.paid_by_user_id !== currentUserId && !userSplit.is_paid) {
       pendingSharesTotal += userSplit.amount;
     }
   });
@@ -111,8 +129,8 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
 
 
   // Find who owes you and whom you owe from all expenses
-  const { data: allParticipants } = await supabase.from('participants').select('id, display_name');
-  const participantMap = new Map(allParticipants?.map(p => [p.id, p.display_name]));
+  const { data: allUsers } = await supabase.from('users').select('id, display_name');
+  const userMap = new Map(allUsers?.map(p => [p.id, p.display_name]));
 
   const pendingItems = {
     getsBack: [] as { from: string, amount: number, for: string, group: string }[],
@@ -122,18 +140,18 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
   allExpenses.forEach(expense => {
     const groupName = userGroups.find(g => g.id === expense.group_id)?.name || 'a group';
     // If current user paid, others owe them
-    if (expense.paid_by_participant_id === currentParticipantId) {
+    if (expense.paid_by_user_id === currentUserId) {
       expense.expense_splits.forEach(split => {
-        if (split.participant_id !== currentParticipantId && !split.is_paid) {
-          const memberName = participantMap.get(split.participant_id) || 'Someone';
+        if (split.user_id !== currentUserId && !split.is_paid) {
+          const memberName = userMap.get(split.user_id) || 'Someone';
           pendingItems.getsBack.push({ from: memberName, amount: split.amount, for: expense.description, group: groupName });
         }
       });
     }
     // If someone else paid and current user is in split
-    const userSplit = expense.expense_splits.find(s => s.participant_id === currentParticipantId);
-    if (userSplit && expense.paid_by_participant_id !== currentParticipantId && !userSplit.is_paid) {
-      const payerName = participantMap.get(expense.paid_by_participant_id) || 'Someone';
+    const userSplit = expense.expense_splits.find(s => s.user_id === currentUserId);
+    if (userSplit && expense.paid_by_user_id !== currentUserId && !userSplit.is_paid) {
+      const payerName = userMap.get(expense.paid_by_user_id) || 'Someone';
       pendingItems.shares.push({ to: payerName, amount: userSplit.amount, for: expense.description, group: groupName });
     }
   });

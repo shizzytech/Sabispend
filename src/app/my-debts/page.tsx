@@ -5,14 +5,14 @@ import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { FileText } from 'lucide-react';
 import Link from 'next/link';
-import { requireParticipant } from '@/lib/auth/require-user';
+import { requireUser } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
 import MyDebtsPageContent from '@/components/my-debts-page-content';
 
 export default async function MyDebtsPage() {
-    const participant = await requireParticipant();
+    const user = await requireUser();
     const supabase = createClient();
-    const currentParticipantId = participant.id;
+    const currentUserId = user.id;
 
     const { data: splits, error } = await supabase
         .from('expense_splits')
@@ -22,14 +22,14 @@ export default async function MyDebtsPage() {
             expenses!inner(
                 id,
                 description,
-                paid_by_participant_id,
+                paid_by_user_id,
                 groups!inner(id, name),
-                participants!inner(id, display_name, avatar_url)
+                users!inner(id, display_name, avatar_url)
             )
         `)
-        .eq('participant_id', currentParticipantId)
+        .eq('user_id', currentUserId)
         .eq('is_paid', false)
-        .neq('expenses.paid_by_participant_id', currentParticipantId);
+        .neq('expenses.paid_by_user_id', currentUserId);
 
     if (error) {
         console.error("Error fetching my debts:", error);
@@ -37,7 +37,7 @@ export default async function MyDebtsPage() {
     
     const pendingShares = splits?.map(split => {
         const expense = split.expenses as any; // Type casting for simplicity
-        const payer = expense.participants;
+        const payer = expense.users;
         const group = expense.groups;
         return {
             to: payer.display_name || 'Someone',

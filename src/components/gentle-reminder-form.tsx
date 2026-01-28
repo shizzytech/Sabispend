@@ -34,7 +34,7 @@ type GentleReminderFormProps = {
   expense: {
     description: string;
     is_pay_when_you_can: boolean;
-    expense_splits: { participant_id: string; amount: number }[];
+    expense_splits: { user_id: string; amount: number }[];
   };
   groupName: string;
 };
@@ -72,7 +72,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
     setIsLoading(true);
     setGeneratedMessage('');
 
-    const shareAmount = expense.expense_splits.find(s => s.participant_id === recipient.id)?.amount || 0;
+    const shareAmount = expense.expense_splits.find(s => s.user_id === recipient.id)?.amount || 0;
     const recipientName = recipient.display_name?.split(' ')[0] || 'Friend';
 
     const input: SendReminderInput = {
@@ -106,7 +106,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
       });
   }
   
-  const shareAmount = expense.expense_splits.find(s => s.participant_id === recipient.id)?.amount || 0;
+  const shareAmount = expense.expense_splits.find(s => s.user_id === recipient.id)?.amount || 0;
 
   return (
     <>

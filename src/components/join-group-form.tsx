@@ -15,7 +15,7 @@ type GroupInfo = {
     name: string;
     creatorName: string;
     memberCount: number;
-    inviteCode: string;
+    token: string;
 }
 
 export function JoinGroupForm({ group }: { group: GroupInfo }) {
@@ -36,7 +36,7 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
     try {
         const result = await joinGroup({
             phoneNumber,
-            groupId: group.id
+            token: group.token
         });
 
         if (result.error) {

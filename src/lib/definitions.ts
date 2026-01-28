@@ -1,13 +1,13 @@
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 
-export type User = {
+export type UserProfile = {
   id: string;
   name: string;
   avatarUrl: string;
   email: string;
 };
 
-export type Member = User & {
+export type Member = UserProfile & {
   balance: number;
 };
 
@@ -39,7 +39,6 @@ export type Group = {
   members: Member[];
   expenses: Expense[];
   creatorId: string;
-  inviteCode: string;
 };
 
 export type AppUser = SupabaseUser;
