@@ -86,15 +86,15 @@ export default async function Dashboard() {
                 </p>
               </CardContent>
             </Card>
-            <Card className="bg-red-100 border-red-200">
+            <Card className="bg-amber-100 border-amber-200">
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
                   <span>You owe</span>
-                  <ArrowDownLeft className="h-5 w-5 text-red-700" />
+                  <ArrowDownLeft className="h-5 w-5 text-amber-700" />
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-3xl font-bold text-red-800">
+                <p className="text-3xl font-bold text-amber-800">
                   ₦{balance.owes.toLocaleString()}
                 </p>
               </CardContent>
