@@ -15,7 +15,7 @@ const SendReminderInputSchema = z.object({
   amount: z.number().describe('The amount owed.'),
   reason: z.string().describe('The reason for the debt.'),
   groupName: z.string().describe('The name of the group the debt is associated with.'),
-  tone: z.enum(['friendly', 'neutral', 'very-gentle']).describe('The desired tone of the reminder message.'),
+  tone: z.enum(['friendly', 'neutral', 'very-gentle', 'church']).describe('The desired tone of the reminder message.'),
 });
 export type SendReminderInput = z.infer<typeof SendReminderInputSchema>;
 
@@ -25,6 +25,14 @@ const SendReminderOutputSchema = z.object({
 export type SendReminderOutput = z.infer<typeof SendReminderOutputSchema>;
 
 export async function sendReminder(input: SendReminderInput): Promise<SendReminderOutput> {
+  if (input.tone === 'church') {
+    const message = `Good day ${input.recipientName} 🙏🏽
+Kindly remember the ₦${input.amount} contribution for "${input.reason}".
+
+Thank you and God bless.`;
+    return { message };
+  }
+
   if (input.tone === 'very-gentle') {
     const message = `Hi ${input.recipientName} 👋🏽
 Just a gentle reminder about ₦${input.amount} for "${input.reason}".

@@ -23,7 +23,7 @@ import { Loader2, Send } from 'lucide-react';
 import { type Expense, type User } from '@/lib/definitions';
 
 const FormSchema = z.object({
-  tone: z.enum(['friendly', 'neutral', 'very-gentle'], {
+  tone: z.enum(['friendly', 'neutral', 'very-gentle', 'church'], {
     required_error: 'Please select a message tone.',
   }),
 });
@@ -134,6 +134,14 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                           </FormControl>
                           <FormLabel className="font-normal">
                             Gentle (No pressure)
+                          </FormLabel>
+                        </FormItem>
+                        <FormItem className="flex items-center space-x-3 space-y-0">
+                          <FormControl>
+                            <RadioGroupItem value="church" />
+                          </FormControl>
+                          <FormLabel className="font-normal">
+                            Church / Fellowship
                           </FormLabel>
                         </FormItem>
                       </RadioGroup>
