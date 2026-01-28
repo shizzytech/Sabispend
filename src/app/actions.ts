@@ -3,8 +3,6 @@
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import {-createClient as createBrowserClient} from '@/lib/supabase/client'; // Not needed
-import { SupabaseClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 
 export async function logout() {
