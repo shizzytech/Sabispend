@@ -72,7 +72,7 @@ export default function SettingsPage() {
             <Card>
               <CardHeader>
                 <CardTitle>Notifications</CardTitle>
-                <CardDescription>Control how you receive notifications from Ajo Pal.</CardDescription>
+                <CardDescription>Control how you receive notifications from SabiSpend.</CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="flex items-center justify-between">

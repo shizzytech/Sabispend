@@ -5,7 +5,7 @@ export default function WelcomePage() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
       <main className="flex flex-1 flex-col items-center justify-center space-y-6 text-center">
-        <h1 className="text-6xl font-headline text-foreground">Ajo Pal</h1>
+        <h1 className="text-6xl font-headline text-foreground">SabiSpend</h1>
         <p className="text-xl text-muted-foreground">
           Track shared money without stress.
         </p>

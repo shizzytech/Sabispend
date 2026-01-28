@@ -4,8 +4,8 @@ import { cn } from '@/lib/utils';
 import { Toaster } from '@/components/ui/toaster';
 
 export const metadata: Metadata = {
-  title: 'Ajo Pal - Manage Group Expenses with Ease',
-  description: 'A soft, respectful, socially-aware money tracking app for Nigerians.',
+  title: 'SabiSpend - Track shared money without stress',
+  description: 'Track shared expenses together — without stress.',
 };
 
 export default function RootLayout({

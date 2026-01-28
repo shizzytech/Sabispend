@@ -49,7 +49,7 @@ export default function AuthForm() {
     <div className="w-full max-w-sm space-y-6">
       <div className="text-center">
         <h1 className="text-3xl font-headline text-foreground">
-          {otpSent ? 'Enter OTP' : 'Welcome to Ajo Pal'}
+          {otpSent ? 'Enter OTP' : 'Welcome to SabiSpend'}
         </h1>
         <p className="text-muted-foreground mt-2">
           {otpSent
