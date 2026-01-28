@@ -15,6 +15,7 @@ import { createClient } from '@/lib/supabase/server';
 import type { Group, Expense, ExpenseSplit } from '@/lib/definitions';
 import { redirect } from 'next/navigation';
 import { getCurrentParticipant } from '@/lib/auth/require-user';
+import { GuestUpgradePrompt } from '@/components/guest-upgrade-prompt';
 
 export default async function Dashboard({ searchParams }: { searchParams?: { [key: string]: string | string[] | undefined } }) {
   const supabase = createClient();
@@ -29,8 +30,10 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
     redirect('/login');
   }
 
+  const isGuest = !user;
+
   // If it's a guest (no user) and they haven't explicitly chosen to continue, show the upgrade page.
-  if (!user && !continueAsGuest) {
+  if (isGuest && !continueAsGuest) {
     redirect('/upgrade');
   }
   
@@ -171,6 +174,7 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
       <Header />
       <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col gap-4 bg-background p-4 md:gap-8 md:p-10">
         <div className="container mx-auto">
+          {isGuest && <GuestUpgradePrompt />}
           <div className="mb-8">
             <h1 className="font-headline text-3xl md:text-4xl">
               Hello, {currentUserName.split(' ')[0] || 'Friend'}!
