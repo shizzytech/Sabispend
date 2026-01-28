@@ -26,12 +26,42 @@ export default async function Dashboard() {
     redirect('/login');
   }
 
-  // Get the participant record for the current authenticated user
-  const { data: participant } = await supabase
+  // Ensure a participant profile exists for the logged-in user.
+  // This covers both Google and email sign-ups.
+  const { data: participantData, error: participantError } = await supabase
     .from('participants')
+    .upsert({
+        user_id: user.id,
+        // Use fallbacks for email/password users who won't have this metadata initially
+        display_name: user.user_metadata.full_name || user.email,
+        avatar_url: user.user_metadata.avatar_url,
+        // Using email as a unique identifier for all authenticated users (group owners)
+        phone_hash: user.email!, 
+    }, { onConflict: 'user_id' })
     .select('id, display_name')
-    .eq('user_id', user.id)
     .single();
+
+  // If upsert fails for a reason other than the row already existing, show an error.
+  if (participantError && participantError.code !== '23505') { // 23505 is unique_violation
+    console.error('Error ensuring participant profile:', participantError);
+    return (
+        <div className="flex min-h-screen w-full flex-col">
+            <Header />
+            <main className="flex-1 flex items-center justify-center p-4">
+                <Card>
+                    <CardHeader>
+                        <CardTitle>An Error Occurred</CardTitle>
+                        <CardDescription>Could not create or retrieve your user profile. Please try again later.</CardDescription>
+                    </CardHeader>
+                </Card>
+            </main>
+        </div>
+    )
+  }
+  
+  // After upsert, if participantData is null, it means there was a conflict and the data wasn't returned.
+  // We need to fetch it separately in that case.
+  const participant = participantData ?? (await supabase.from('participants').select('id, display_name').eq('user_id', user.id).single()).data;
   
   if (!participant) {
     return (
