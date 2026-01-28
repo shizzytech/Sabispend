@@ -52,7 +52,7 @@ Stores information about each expense-sharing group.
 
 ### 4. `group_members`
 
-Maps participants to the groups they are part of.
+Maps participants to the groups they are part of. Includes pending invitations.
 
 | Column | Type | Constraints | Description |
 |---|---|---|---|
@@ -60,7 +60,10 @@ Maps participants to the groups they are part of.
 | `group_id` | `uuid` | `NOT NULL`, `REFERENCES groups(id) ON DELETE CASCADE` | Foreign key to the `groups` table. |
 | `participant_id` | `uuid` | `NOT NULL`, `REFERENCES participants(id) ON DELETE CASCADE` | Foreign key to the `participants` table. |
 | `role` | `text` | `NOT NULL`, `CHECK (role IN ('owner', 'member'))` | The role of the participant in the group. |
-| `joined_at` | `timestamptz` | `DEFAULT now()` | Timestamp when the participant joined the group. |
+| `status` | `text` | `NOT NULL`, `DEFAULT 'pending'`, `CHECK (status IN ('pending', 'joined', 'declined'))` | The status of the membership or invitation. |
+| `invite_token` | `text` | `UNIQUE` | **Nullable.** A unique token for pending invites. |
+| `invited_by` | `uuid` | `REFERENCES participants(id)` | **Nullable.** The participant who sent the invite. |
+| `joined_at` | `timestamptz`| | Timestamp when the participant joined the group. |
 | **UNIQUE** (`group_id`, `participant_id`) |
 
 ### 5. `expenses`
@@ -77,7 +80,7 @@ Stores details about each expense logged in a group.
 | `category` | `text` | | Category of the expense (e.g., 'food', 'utilities'). |
 | `date` | `date` | `NOT NULL`, `DEFAULT now()` | The date the expense occurred. |
 | `is_pay_when_you_can` | `boolean` | `DEFAULT false` | Flag for "pay when you can" expenses. |
-| `created_at` | `timestamptz`| `DEFAULT now()` | Timestamp when the expense was logged. |
+| `created_at`| `timestamptz`| `DEFAULT now()` | Timestamp when the expense was logged. |
 
 ### 6. `expense_splits`
 
