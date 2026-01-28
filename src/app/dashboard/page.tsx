@@ -73,38 +73,38 @@ export default async function Dashboard() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-3 mb-8">
-            <Card className="bg-green-100 border-green-200">
+            <Card className="bg-primary/10 border-primary/20">
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
                   <span>You are owed</span>
-                  <ArrowUpRight className="h-5 w-5 text-green-700" />
+                  <ArrowUpRight className="h-5 w-5 text-primary" />
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-3xl font-bold text-green-800">
+                <p className="text-3xl font-bold text-primary">
                   ₦{balance.owed.toLocaleString()}
                 </p>
               </CardContent>
             </Card>
-            <Card className="bg-amber-100 border-amber-200">
+            <Card className="bg-amber-500/10 border-amber-500/20">
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
                   <span>You owe</span>
-                  <ArrowDownLeft className="h-5 w-5 text-amber-700" />
+                  <ArrowDownLeft className="h-5 w-5 text-amber-600" />
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-3xl font-bold text-amber-800">
+                <p className="text-3xl font-bold text-amber-700">
                   ₦{balance.owes.toLocaleString()}
                 </p>
               </CardContent>
             </Card>
-            <Card className={balance.net >= 0 ? 'bg-blue-100 border-blue-200' : 'bg-orange-100 border-orange-200'}>
+            <Card className="bg-card">
               <CardHeader>
                 <CardTitle>Net Balance</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className={`text-3xl font-bold ${balance.net >= 0 ? 'text-blue-800' : 'text-orange-800'}`}>
+                <p className={`text-3xl font-bold ${balance.net >= 0 ? 'text-foreground' : 'text-amber-700'}`}>
                   {balance.net < 0 ? '-' : ''}₦{Math.abs(balance.net).toLocaleString()}
                 </p>
               </CardContent>
@@ -114,8 +114,8 @@ export default async function Dashboard() {
           <div className="grid gap-8 md:grid-cols-2">
             <Card>
               <CardHeader>
-                <CardTitle>Pending Contributions</CardTitle>
-                <CardDescription>A quick look at what you're owed.</CardDescription>
+                <CardTitle>Owed to You</CardTitle>
+                <CardDescription>A quick look at money owed to you.</CardDescription>
               </CardHeader>
               <CardContent>
                 {debts.youAreOwed.length > 0 ? (
@@ -128,15 +128,15 @@ export default async function Dashboard() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-sm text-muted-foreground">You are all settled up!</p>
+                  <p className="text-sm text-muted-foreground">You have no outstanding payments from others.</p>
                 )}
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader>
-                <CardTitle>Your Owed Shares</CardTitle>
-                <CardDescription>A gentle reminder of what you owe.</CardDescription>
+                <CardTitle>Your Pending Shares</CardTitle>
+                <CardDescription>A gentle reminder of your shares to be paid.</CardDescription>
               </CardHeader>
               <CardContent>
                 {debts.youOwe.length > 0 ? (
@@ -149,14 +149,14 @@ export default async function Dashboard() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-sm text-muted-foreground">You don't owe anyone. Great job!</p>
+                  <p className="text-sm text-muted-foreground">You've paid all your shares. Nicely done!</p>
                 )}
               </CardContent>
                {debts.youOwe.length > 0 && (
                 <CardFooter>
                   <Button asChild variant="secondary" className="w-full">
                     <Link href="/my-debts">
-                      Manage All Your Debts <ArrowRight className="ml-2 h-4 w-4" />
+                      Manage Your Shares <ArrowRight className="ml-2 h-4 w-4" />
                     </Link>
                   </Button>
                 </CardFooter>

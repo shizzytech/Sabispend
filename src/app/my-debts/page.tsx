@@ -66,8 +66,8 @@ export default function MyDebtsPage() {
                   &larr; Back to Dashboard
                 </Link>
               </Button>
-              <h1 className="font-headline text-3xl md:text-4xl">Your Owed Shares</h1>
-              <p className="text-muted-foreground">A clear view of what you owe, with no shame.</p>
+              <h1 className="font-headline text-3xl md:text-4xl">Your Pending Shares</h1>
+              <p className="text-muted-foreground">A clear view of your pending contributions, with no pressure.</p>
             </div>
             
             {debts.length > 0 ? (
@@ -95,10 +95,10 @@ export default function MyDebtsPage() {
                       </div>
 
                       <div className="flex justify-end items-center gap-2 col-span-1">
-                         <Button variant="outline" size="sm" className="bg-transparent" disabled>Pay Later</Button>
+                         <Button variant="outline" size="sm" className="bg-transparent" disabled>Remind Me Later</Button>
                          <Button size="sm" onClick={() => handleUploadClick(debt)}>
                             <UploadCloud className="mr-2 h-4 w-4" />
-                            Mark as Paid
+                            I've Paid
                          </Button>
                       </div>
                     </CardContent>

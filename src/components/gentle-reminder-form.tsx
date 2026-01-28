@@ -75,10 +75,10 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
     }
   }
 
-  const handleSend = (channel: 'WhatsApp' | 'In-App') => {
+  const handleSend = (channel: 'WhatsApp' | 'SabiSpend') => {
      toast({
         title: 'Reminder Sent!',
-        description: `Your gentle reminder has been sent to ${recipient.name} via ${channel}.`,
+        description: `Your reminder has been sent to ${recipient.name} via ${channel}.`,
       });
   }
 
@@ -86,9 +86,9 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Send a Gentle Reminder</CardTitle>
+          <CardTitle>Create a Reminder</CardTitle>
           <CardDescription>
-            AI will craft a friendly, no-pressure message to {recipient.name} for you.
+            Our AI helps write a clear, respectful reminder about the pending share.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -105,7 +105,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                 name="tone"
                 render={({ field }) => (
                   <FormItem className="space-y-3">
-                    <FormLabel>Message Tone</FormLabel>
+                    <FormLabel>Choose a Tone</FormLabel>
                     <FormControl>
                       <RadioGroup
                         onValueChange={field.onChange}
@@ -117,7 +117,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                             <RadioGroupItem value="friendly" />
                           </FormControl>
                           <FormLabel className="font-normal">
-                            Friendly & Casual
+                            Friendly
                           </FormLabel>
                         </FormItem>
                         <FormItem className="flex items-center space-x-3 space-y-0">
@@ -125,7 +125,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                             <RadioGroupItem value="neutral" />
                           </FormControl>
                           <FormLabel className="font-normal">
-                            Polite & Direct
+                            Direct
                           </FormLabel>
                         </FormItem>
                         <FormItem className="flex items-center space-x-3 space-y-0">
@@ -133,7 +133,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                             <RadioGroupItem value="very-gentle" />
                           </FormControl>
                           <FormLabel className="font-normal">
-                            Extra Gentle & Flexible
+                            Gentle
                           </FormLabel>
                         </FormItem>
                       </RadioGroup>
@@ -153,7 +153,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                     Generating...
                   </>
                 ) : (
-                  'Generate Reminder Message'
+                  'Generate Message'
                 )}
               </Button>
             </form>
@@ -164,19 +164,19 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
       {generatedMessage && (
         <Card className="animate-in fade-in">
           <CardHeader>
-            <CardTitle>Generated Message</CardTitle>
-            <CardDescription>Review the message below before sending.</CardDescription>
+            <CardTitle>Generated Message Preview</CardTitle>
+            <CardDescription>You can copy this message or send it directly.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="p-4 bg-background rounded-lg border whitespace-pre-wrap font-body">
               {generatedMessage}
             </div>
             <div className="grid grid-cols-2 gap-4">
-               <Button onClick={() => handleSend('In-App')} variant="outline">
-                <Send className="mr-2 h-4 w-4" /> Send In-App (Mock)
+               <Button onClick={() => handleSend('SabiSpend')} variant="outline">
+                <Send className="mr-2 h-4 w-4" /> Send via SabiSpend
               </Button>
               <Button onClick={() => handleSend('WhatsApp')}>
-                <Send className="mr-2 h-4 w-4" /> Send via WhatsApp (Mock)
+                <Send className="mr-2 h-4 w-4" /> Send via WhatsApp
               </Button>
             </div>
           </CardContent>

@@ -98,7 +98,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                                 <span>{member.name}'s share is ₦{split.amount.toLocaleString()}</span>
                                               </div>
                                               {split.isPaid ? (
-                                                <Badge variant="outline" className="text-green-600 border-green-300">Paid</Badge>
+                                                <Badge variant="outline" className="text-primary border-primary/30">Paid</Badge>
                                               ) : (
                                                 <div className="flex items-center gap-2">
                                                     <Badge variant="secondary">Pending</Badge>
@@ -108,7 +108,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                                       </DialogTrigger>
                                                       <DialogContent>
                                                           <DialogHeader>
-                                                            <DialogTitle>Send Gentle Reminder</DialogTitle>
+                                                            <DialogTitle>Create Reminder</DialogTitle>
                                                           </DialogHeader>
                                                           <GentleReminderForm recipient={member} expense={expense} groupName={group.name} />
                                                       </DialogContent>
@@ -157,8 +157,8 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                 </Avatar>
                                 <span>{member.name}</span>
                                </div>
-                                <span className={`font-medium ${member.balance > 0 ? 'text-green-600' : member.balance < 0 ? 'text-amber-600' : 'text-muted-foreground'}`}>
-                                    {member.balance > 0 ? `Gets back ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Contributes ₦${Math.abs(member.balance).toLocaleString()}` : 'Settled up'}
+                                <span className={`font-medium ${member.balance > 0 ? 'text-primary' : member.balance < 0 ? 'text-amber-600' : 'text-muted-foreground'}`}>
+                                    {member.balance > 0 ? `Is owed ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Owes ₦${Math.abs(member.balance).toLocaleString()}` : 'Settled up'}
                                 </span>
                             </li>
                         ))}
