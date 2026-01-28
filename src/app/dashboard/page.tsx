@@ -86,15 +86,15 @@ export default async function Dashboard() {
                 </p>
               </CardContent>
             </Card>
-            <Card className="bg-amber-500/10 border-amber-500/20">
+            <Card className="bg-accent/10 border-accent/20">
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
                   <span>Pending Shares</span>
-                  <ArrowDownLeft className="h-5 w-5 text-amber-600" />
+                  <ArrowDownLeft className="h-5 w-5 text-accent" />
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-3xl font-bold text-amber-700">
+                <p className="text-3xl font-bold text-accent-foreground">
                   ₦{balance.owes.toLocaleString()}
                 </p>
               </CardContent>
@@ -104,7 +104,7 @@ export default async function Dashboard() {
                 <CardTitle>Net Balance</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className={`text-3xl font-bold ${balance.net >= 0 ? 'text-foreground' : 'text-amber-700'}`}>
+                <p className={`text-3xl font-bold ${balance.net >= 0 ? 'text-foreground' : 'text-accent-foreground'}`}>
                   {balance.net < 0 ? '-' : ''}₦{Math.abs(balance.net).toLocaleString()}
                 </p>
               </CardContent>
@@ -136,7 +136,7 @@ export default async function Dashboard() {
             <Card>
               <CardHeader>
                 <CardTitle>Your Pending Shares</CardTitle>
-                <CardDescription>A gentle reminder of your shares to be paid.</CardDescription>
+                <CardDescription>A summary of your pending shares.</CardDescription>
               </CardHeader>
               <CardContent>
                 {debts.youOwe.length > 0 ? (
@@ -149,7 +149,7 @@ export default async function Dashboard() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-sm text-muted-foreground">You don't have any pending shares. All clear!</p>
+                  <p className="text-sm text-muted-foreground">You have no pending shares. All clear!</p>
                 )}
               </CardContent>
                {debts.youOwe.length > 0 && (

@@ -94,7 +94,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
         <CardContent>
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              <div className="text-sm p-4 bg-accent/30 rounded-lg border">
+              <div className="text-sm p-4 bg-accent/10 rounded-lg border">
                 <p><strong>Recipient:</strong> {recipient.name}</p>
                 <p><strong>Amount:</strong> ₦{expense.splits.find(s => s.userId === recipient.id)?.amount.toLocaleString()}</p>
                 <p><strong>For:</strong> {expense.description} ({groupName})</p>
@@ -125,7 +125,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                             <RadioGroupItem value="neutral" />
                           </FormControl>
                           <FormLabel className="font-normal">
-                            Direct
+                            Neutral
                           </FormLabel>
                         </FormItem>
                         <FormItem className="flex items-center space-x-3 space-y-0">
