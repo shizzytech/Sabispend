@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
-import { getCurrentParticipant } from './lib/auth/require-user';
+import { getCurrentParticipant } from '@/lib/auth/require-user';
 
 export async function logout() {
   const supabase = createClient();
