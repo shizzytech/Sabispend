@@ -37,17 +37,28 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
     setLoading(true);
     setError(null);
     
-    const result = await joinGroup({
-        phoneNumber,
-        displayName,
-        groupId: group.id
-    });
+    try {
+        const result = await joinGroup({
+            phoneNumber,
+            displayName,
+            groupId: group.id
+        });
 
-    setLoading(false);
-    if (result.error) {
-      setError(result.error);
-    } else {
-      setStep('success');
+        if (result.error) {
+            setError(result.error);
+        } else if (result.alreadyMember) {
+            toast({
+                title: "You’re already in this group",
+                description: "We’ve taken you there 😊",
+            });
+            router.push(`/groups/${group.id}`);
+        } else {
+            setStep('success');
+        }
+    } catch (e) {
+        setError("We couldn’t connect right now. Check your internet and try again.");
+    } finally {
+        setLoading(false);
     }
   };
 

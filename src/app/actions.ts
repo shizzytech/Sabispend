@@ -94,7 +94,7 @@ export async function joinGroup(values: { phoneNumber: string, displayName: stri
     
     if (participantError || !participant) {
         console.error("Error upserting participant:", participantError);
-        return { error: "Could not create or find your profile." };
+        return { error: "We couldn’t find your profile right now. Please try again." };
     }
     
     // Set cookie for participant session
@@ -111,7 +111,7 @@ export async function joinGroup(values: { phoneNumber: string, displayName: stri
     if (existingMember) {
         // Already a member, just return success
         revalidatePath(`/groups/${values.groupId}`);
-        return { success: true, participantId: participant.id };
+        return { success: true, alreadyMember: true };
     }
     
     // 4. Add to group_members
@@ -125,7 +125,7 @@ export async function joinGroup(values: { phoneNumber: string, displayName: stri
     
     if (memberError) {
         console.error("Error adding to group:", memberError);
-        return { error: "Could not add you to the group." };
+        return { error: "We couldn't add you to the group at this time. Please try again." };
     }
 
     revalidatePath(`/groups/${values.groupId}`);

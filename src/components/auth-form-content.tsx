@@ -15,7 +15,7 @@ export default function AuthFormContent() {
   const searchParams = useSearchParams();
   const callbackError = searchParams.get('error');
   
-  const [view, setView] = useState<'sign-in' | 'sign-up'>('sign-in');
+  const [view, setView] = useState<'sign-in' | 'create-profile'>('sign-in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -97,7 +97,7 @@ export default function AuthFormContent() {
     <div className="w-full max-w-sm space-y-6">
       <div className="text-center">
         <h1 className="text-3xl font-headline text-foreground">
-          {view === 'sign-in' ? 'Welcome Back' : 'Create an Account'}
+          {view === 'sign-in' ? 'Welcome Back' : 'Create Your Profile'}
         </h1>
         <p className="text-muted-foreground mt-2">
           Sign in to create and manage groups.
@@ -146,7 +146,7 @@ export default function AuthFormContent() {
           />
         </div>
         
-        {view === 'sign-up' && (
+        {view === 'create-profile' && (
           <div className="space-y-2">
             <Label htmlFor="phone">Phone Number</Label>
             <Input 
@@ -169,7 +169,7 @@ export default function AuthFormContent() {
         ) : (
           <Button type="submit" disabled={loading} className="w-full">
             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Sign Up
+            Create Profile
           </Button>
         )}
       </form>
@@ -196,14 +196,14 @@ export default function AuthFormContent() {
 
       {view === 'sign-in' ? (
         <p className="px-8 text-center text-sm text-muted-foreground">
-          No account?{' '}
-          <button onClick={() => { setView('sign-up'); setError(''); setMessage(''); }} className="underline hover:text-primary disabled:cursor-not-allowed" disabled={loading}>
-            Sign Up
+          Don't have a profile?{' '}
+          <button onClick={() => { setView('create-profile'); setError(''); setMessage(''); }} className="underline hover:text-primary disabled:cursor-not-allowed" disabled={loading}>
+            Create one
           </button>
         </p>
       ) : (
         <p className="px-8 text-center text-sm text-muted-foreground">
-          Already have an account?{' '}
+          Already have a profile?{' '}
           <button onClick={() => { setView('sign-in'); setError(''); setMessage(''); }} className="underline hover:text-primary disabled:cursor-not-allowed" disabled={loading}>
             Sign In
           </button>
