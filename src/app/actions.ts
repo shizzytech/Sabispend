@@ -80,27 +80,42 @@ export async function inviteMember(formData: FormData) {
     const inviter = await getCurrentParticipant();
 
     const phone = formData.get('phone') as string;
+    const name = formData.get('name') as string;
     const groupId = formData.get('groupId') as string;
 
-    if (!phone || !groupId || !inviter) {
-        return { error: 'Missing required information to send invite.' };
+    if (!phone || !name || !groupId || !inviter) {
+        return { error: 'Missing required information to send invite. Please provide a name and phone number.' };
     }
 
-    // 1. Calculate phone hash and upsert participant
+    // 1. Find or create participant
     const phoneHash = crypto.createHash('sha256').update(phone).digest('hex');
-    const { data: participant, error: participantError } = await supabase
+    let { data: participant } = await supabase
         .from('participants')
-        .upsert({ phone_hash: phoneHash }, { onConflict: 'phone_hash' })
         .select('id, display_name')
-        .single();
+        .eq('phone_hash', phoneHash)
+        .maybeSingle();
 
-    if (participantError || !participant) {
-        console.error("Error upserting participant for invite:", participantError);
-        return { error: "Couldn't create a profile for that phone number." };
+    if (!participant) {
+        // Participant doesn't exist, create them with the provided name
+        const { data: newParticipant, error: newParticipantError } = await supabase
+            .from('participants')
+            .insert({ phone_hash: phoneHash, display_name: name })
+            .select('id, display_name')
+            .single();
+
+        if (newParticipantError || !newParticipant) {
+            console.error("Error creating new participant for invite:", newParticipantError);
+            return { error: "Couldn't create a profile for that phone number." };
+        }
+        participant = newParticipant;
+    }
+    
+    if (!participant) {
+      return { error: "Could not find or create a profile for that phone number." };
     }
 
     // 2. Check if member already exists (pending or joined)
-    const { data: existingMember, error: existingMemberError } = await supabase
+    const { data: existingMember } = await supabase
         .from('group_members')
         .select('status')
         .eq('group_id', groupId)

@@ -42,11 +42,12 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
 
   const { data: membersData } = await supabase
     .from('group_members')
-    .select('status, invite_token, participants (id, display_name, avatar_url)')
+    .select('status, role, invite_token, participants (id, display_name, avatar_url)')
     .eq('group_id', params.groupId)
 
   const members = membersData?.map(m => ({
     status: m.status,
+    role: m.role,
     invite_token: m.invite_token,
     ...(m.participants || {})
   })) || [];
@@ -86,18 +87,19 @@ No signup needed. Just tap to join.`;
           <Card className="mb-6">
             <CardHeader>
               <CardTitle className="flex items-center gap-2"><UserPlus /> Add with Phone Numbers</CardTitle>
-              <CardDescription>Add members using their phone numbers. We'll generate a unique invite link for you to share via WhatsApp.</CardDescription>
+              <CardDescription>Add members using their name and phone number. We'll generate a unique invite link for you to share via WhatsApp.</CardDescription>
             </CardHeader>
             <CardContent>
-              <form action={inviteMember} className="flex gap-2">
-                <Input name="phone" type="tel" placeholder="+234 801 234 5678" required/>
+              <form action={inviteMember} className="flex flex-col sm:flex-row gap-2">
+                <Input name="name" placeholder="Full Name" required className="flex-1"/>
+                <Input name="phone" type="tel" placeholder="+234 801 234 5678" required className="flex-1"/>
                 <Input type="hidden" name="groupId" value={group.id} />
                 <Button type="submit">Add Member</Button>
               </form>
             </CardContent>
           </Card>
           
-           {members && members.length > 1 && (
+           {members && members.length > 0 && (
             <Card className="mb-6">
               <CardHeader>
                 <CardTitle>Members</CardTitle>
@@ -111,21 +113,26 @@ No signup needed. Just tap to join.`;
                           <AvatarImage src={member.avatar_url || undefined} />
                           <AvatarFallback>{getInitials(member.display_name)}</AvatarFallback>
                         </Avatar>
-                        <div>
+                        <div className="flex items-center gap-2">
                             <p className="font-medium">{member.display_name || 'Invited Member'}</p>
-                            <p className="text-xs capitalize text-muted-foreground">{member.status}</p>
+                             {member.role === 'owner' && <Badge variant="outline">Admin</Badge>}
                         </div>
                       </div>
-                      {member.status === 'pending' && member.invite_token && (
-                        <Button variant="outline" size="sm" asChild>
-                            <Link href={constructWhatsappLink(member.invite_token)} target="_blank">
-                                <Share2 className="mr-2 h-4 w-4"/>
-                                Share Invite
-                            </Link>
-                        </Button>
-                      )}
-                      {member.status === 'joined' && <Badge variant="secondary">Joined</Badge>}
-                      {member.status === 'declined' && <Badge variant="destructive">Declined</Badge>}
+                      <div className="flex items-center gap-2">
+                        {member.status === 'pending' && member.invite_token && (
+                            <>
+                                <Badge variant="outline">Pending</Badge>
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href={constructWhatsappLink(member.invite_token)} target="_blank">
+                                        <Share2 className="mr-2 h-4 w-4"/>
+                                        Share
+                                    </Link>
+                                </Button>
+                            </>
+                        )}
+                        {member.status === 'joined' && member.role !== 'owner' && <Badge variant="secondary">Joined</Badge>}
+                        {member.status === 'declined' && <Badge variant="destructive">Declined</Badge>}
+                      </div>
                     </li>
                   ))}
                 </ul>
