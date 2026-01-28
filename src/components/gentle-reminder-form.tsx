@@ -23,7 +23,7 @@ import { Loader2, Send } from 'lucide-react';
 import { type Expense, type User } from '@/lib/definitions';
 
 const FormSchema = z.object({
-  tone: z.enum(['friendly', 'neutral', 'very-gentle', 'church'], {
+  tone: z.enum(['friendly', 'neutral', 'very-gentle', 'church', 'housemates'], {
     required_error: 'Please select a message tone.',
   }),
 });
@@ -88,7 +88,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
         <CardHeader>
           <CardTitle>Send a Gentle Reminder</CardTitle>
           <CardDescription>
-            Our AI helps you write a clear, respectful reminder. No wahala.
+            The app composes a clear, respectful reminder for you. No wahala.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -138,6 +138,14 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                         </FormItem>
                         <FormItem className="flex items-center space-x-3 space-y-0">
                           <FormControl>
+                            <RadioGroupItem value="housemates" />
+                          </FormControl>
+                          <FormLabel className="font-normal">
+                            Housemates / Utilities
+                          </FormLabel>
+                        </FormItem>
+                        <FormItem className="flex items-center space-x-3 space-y-0">
+                          <FormControl>
                             <RadioGroupItem value="church" />
                           </FormControl>
                           <FormLabel className="font-normal">
@@ -147,7 +155,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                       </RadioGroup>
                     </FormControl>
                      <FormDescription>
-                      The AI will compose a message with the tone you select.
+                      The app will compose a message with the tone you select.
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
