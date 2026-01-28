@@ -58,21 +58,28 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
     if (!token) return '';
     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002';
     const joinUrl = `${baseUrl}/i/${token}`;
-    const declineUrl = `${baseUrl}/decline/${token}`;
 
-    const message = `👋 Hi!
-${inviterName} added you to a group on SabiSpend
+    const message = `Hi 👋
+${inviterName} added you to “${group.name}” on SabiSpend
 
-Group: ${group.name} 💼🌴
-
-This group helps everyone track shared expenses so nobody forgets who paid what.
+This group tracks shared expenses so nobody forgets who owes who.
 
 👉 Join group: ${joinUrl}
-❌ Decline: ${declineUrl}
 
-No signup needed. Just tap to join.`;
+You can accept or decline. No signup needed.`;
     return `https://wa.me/?text=${encodeURIComponent(message)}`;
   }
+
+  const communityInviteMessage = `Hello everyone 👋
+
+We’re using SabiSpend to track shared expenses for ${group.name}
+(no confusion, no money issues later).
+
+👉 Join here: ${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}
+
+Accept if you’re part of this group.
+Decline if not.`;
+  const communityWhatsappLink = `https://wa.me/?text=${encodeURIComponent(communityInviteMessage)}`;
 
 
   return (
@@ -202,7 +209,7 @@ No signup needed. Just tap to join.`;
                     {`${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}`}
                 </p>
                 <Button variant="outline" asChild className="w-full sm:w-auto flex-shrink-0">
-                    <Link href={`https://wa.me/?text=Join my group "${group.name}" on SabiSpend: ${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}`} target="_blank">
+                    <Link href={communityWhatsappLink} target="_blank">
                         Share to Community
                     </Link>
                 </Button>
