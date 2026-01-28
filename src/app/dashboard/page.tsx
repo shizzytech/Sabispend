@@ -115,7 +115,7 @@ export default async function Dashboard() {
             <Card>
               <CardHeader>
                 <CardTitle>Pending Contributions</CardTitle>
-                <CardDescription>A quick look at who owes you.</CardDescription>
+                <CardDescription>A quick look at what you're owed.</CardDescription>
               </CardHeader>
               <CardContent>
                 {debts.youAreOwed.length > 0 ? (
@@ -135,7 +135,7 @@ export default async function Dashboard() {
 
             <Card>
               <CardHeader>
-                <CardTitle>Your Outstanding Balances</CardTitle>
+                <CardTitle>Your Owed Shares</CardTitle>
                 <CardDescription>A gentle reminder of what you owe.</CardDescription>
               </CardHeader>
               <CardContent>

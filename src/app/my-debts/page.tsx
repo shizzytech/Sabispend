@@ -66,7 +66,7 @@ export default function MyDebtsPage() {
                   &larr; Back to Dashboard
                 </Link>
               </Button>
-              <h1 className="font-headline text-3xl md:text-4xl">Your Outstanding Balances</h1>
+              <h1 className="font-headline text-3xl md:text-4xl">Your Owed Shares</h1>
               <p className="text-muted-foreground">A clear view of what you owe, with no shame.</p>
             </div>
             

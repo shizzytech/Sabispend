@@ -144,7 +144,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                  <Card>
                     <CardHeader>
                         <CardTitle>Group Balances</CardTitle>
-                        <CardDescription>Who's up and who's down.</CardDescription>
+                        <CardDescription>An overview of everyone's balance.</CardDescription>
                     </CardHeader>
                     <CardContent>
                        <ul className="space-y-3">
@@ -157,7 +157,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                 </Avatar>
                                 <span>{member.name}</span>
                                </div>
-                                <span className={`font-medium ${member.balance > 0 ? 'text-green-600' : member.balance < 0 ? 'text-red-600' : 'text-muted-foreground'}`}>
+                                <span className={`font-medium ${member.balance > 0 ? 'text-green-600' : member.balance < 0 ? 'text-amber-600' : 'text-muted-foreground'}`}>
                                     {member.balance > 0 ? `Gets back ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Contributes ₦${Math.abs(member.balance).toLocaleString()}` : 'Settled up'}
                                 </span>
                             </li>
