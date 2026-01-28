@@ -2,7 +2,7 @@
 "use client";
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -12,13 +12,16 @@ import { createClient } from '@/lib/supabase/client';
 
 export default function AuthFormContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const callbackError = searchParams.get('error');
   
   const [view, setView] = useState<'sign-in' | 'sign-up'>('sign-in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(callbackError || '');
 
   const supabase = createClient();
 
@@ -53,6 +56,9 @@ export default function AuthFormContent() {
       password,
       options: {
         emailRedirectTo: `${location.origin}/auth/callback`,
+        data: {
+          phone: phoneNumber,
+        },
       },
     });
 
@@ -60,6 +66,7 @@ export default function AuthFormContent() {
       setError(error.message);
     } else {
       setMessage('Check your email for the confirmation link!');
+      setView('sign-in');
     }
     setLoading(false);
   };
@@ -79,7 +86,6 @@ export default function AuthFormContent() {
       setError(error.message);
     } else {
       router.push('/dashboard');
-      router.refresh();
       return;
     }
     setLoading(false);
@@ -137,6 +143,21 @@ export default function AuthFormContent() {
             disabled={loading}
           />
         </div>
+        
+        {view === 'sign-up' && (
+          <div className="space-y-2">
+            <Label htmlFor="phone">Phone Number</Label>
+            <Input 
+              id="phone" 
+              type="tel" 
+              placeholder="+234 801 234 5678" 
+              value={phoneNumber}
+              onChange={e => setPhoneNumber(e.target.value)}
+              required
+              disabled={loading}
+            />
+          </div>
+        )}
         
         {view === 'sign-in' ? (
           <Button type="submit" disabled={loading} className="w-full">
