@@ -127,8 +127,8 @@ export default async function GroupPage({ params, searchParams }: { params: { gr
          {isNewMember && (
             <Card className="mb-6 bg-primary/10 border-primary/20 animate-in fade-in">
                 <CardContent className="p-6 text-center">
-                    <h3 className="font-headline text-2xl mb-2">🎉 You’re in!</h3>
-                    <p className="text-muted-foreground">Welcome to {groupData.name}. You can now view balances, see expenses, and confirm payments.</p>
+                    <h3 className="font-headline text-2xl mb-2">Welcome 🎉</h3>
+                    <p className="text-muted-foreground">You’ve joined {groupData.name}.</p>
                 </CardContent>
             </Card>
         )}

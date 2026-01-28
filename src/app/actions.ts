@@ -165,26 +165,32 @@ export async function inviteMember(formData: FormData) {
     return { success: true };
 }
 
-export async function joinGroup(values: { phoneNumber: string, displayName: string, groupId: string }) {
+export async function joinGroup(values: { phoneNumber: string, groupId: string }) {
     const supabase = createClient();
     const cookieStore = cookies();
 
     // 1. Calculate phone hash
     const phoneHash = crypto.createHash('sha256').update(values.phoneNumber).digest('hex');
 
-    // 2. Upsert participant
-    const { data: participant, error: participantError } = await supabase
+    // 2. Find or create participant
+    let { data: participant } = await supabase
         .from('participants')
-        .upsert({
-            phone_hash: phoneHash,
-            display_name: values.displayName || null,
-        }, { onConflict: 'phone_hash' })
         .select('id')
-        .single();
+        .eq('phone_hash', phoneHash)
+        .maybeSingle();
     
-    if (participantError || !participant) {
-        console.error("Error upserting participant:", participantError);
-        return { error: "We couldn’t find your profile right now. Please try again." };
+    if (!participant) {
+        const { data: newParticipant, error: participantError } = await supabase
+            .from('participants')
+            .insert({ phone_hash: phoneHash })
+            .select('id')
+            .single();
+        
+        if (participantError || !newParticipant) {
+            console.error("Error creating participant:", participantError);
+            return { error: "We couldn’t find your profile right now. Please try again." };
+        }
+        participant = newParticipant;
     }
     
     // Set cookie for participant session
