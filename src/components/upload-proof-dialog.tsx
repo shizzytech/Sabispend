@@ -119,7 +119,7 @@ export function UploadProofDialog({ share, open, onOpenChange }: UploadProofDial
           <DialogHeader>
             <DialogTitle>Record a Payment</DialogTitle>
             <DialogDescription>
-              To keep the records clear, you can upload proof that you paid ₦{share.amount.toLocaleString()} to {share.to} for "{share.for}".
+              To keep records clear and avoid awkward follow-ups, you can upload proof that you paid ₦{share.amount.toLocaleString()} to {share.to} for "{share.for}". The proof is only visible to group members.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">

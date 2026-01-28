@@ -115,7 +115,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
           <CardHeader>
             <CardTitle>Send a Gentle Reminder</CardTitle>
             <CardDescription>
-              The app composes a clear, respectful reminder for you. No wahala.
+              Send a clear, no-embarrassment reminder. The app helps you compose a respectful message, so there’s no wahala.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -206,7 +206,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                         </RadioGroup>
                       </FormControl>
                       <FormDescription>
-                        The app will compose a message with the tone you select. To keep things calm, we suggest waiting 3 days for a first reminder and another week for a follow-up.
+                        You are always in control. The app only generates a message for you to review; it never sends anything automatically. To keep things calm, we suggest waiting 3 days for a first reminder.
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
