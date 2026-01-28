@@ -2,8 +2,16 @@ import Header from "@/components/header";
 import { AddExpenseForm } from "@/components/add-expense-form";
 import { getGroupById } from "@/lib/data";
 import { notFound } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
 
 export default async function AddExpensePage({ params }: { params: { groupId: string } }) {
+  const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    redirect('/login');
+  }
+
   const group = getGroupById(params.groupId);
 
   if (!group) {

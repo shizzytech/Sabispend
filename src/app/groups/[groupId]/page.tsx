@@ -1,5 +1,5 @@
 import Header from "@/components/header";
-import { getGroupById, users, currentUser } from "@/lib/data";
+import { getGroupById, users } from "@/lib/data";
 import { notFound } from "next/navigation";
 import Image from "next/image";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,16 +11,21 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import GentleReminderForm from "@/components/gentle-reminder-form";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
 
 export default async function GroupPage({ params }: { params: { groupId: string } }) {
-  /*
   const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { user: authUser } } = await supabase.auth.getUser();
 
-  if (!user) {
+  if (!authUser) {
     redirect('/login');
   }
-  */
+
+  // NOTE: The logic below still uses mock data for demonstration.
+  // In a real application, you would fetch the current user's profile
+  // and use it to determine ownership.
+  const currentUser = { id: 'user-1' }; // Mock current user
 
   const group = getGroupById(params.groupId);
 

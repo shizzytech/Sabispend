@@ -7,9 +7,16 @@ import { Separator } from "@/components/ui/separator";
 import Link from "next/link";
 import { Share2, UserPlus, ArrowRight } from "lucide-react";
 import { getGroupById } from "@/lib/data";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
 
-export default function AddMembersPage({ params }: { params: { groupId: string } }) {
+export default async function AddMembersPage({ params }: { params: { groupId: string } }) {
+  const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    redirect('/login');
+  }
+
   const group = getGroupById(params.groupId);
 
   if (!group) {
