@@ -1,11 +1,11 @@
 import Header from "@/components/header";
-import { getGroupById, users } from "@/lib/data";
+import { getGroupById, users, currentUser } from "@/lib/data";
 import { notFound } from "next/navigation";
 import Image from "next/image";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { PlusCircle, Handshake } from "lucide-react";
+import { PlusCircle, Handshake, UserPlus } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -27,6 +27,8 @@ export default async function GroupPage({ params }: { params: { groupId: string 
   if (!group) {
     notFound();
   }
+  
+  const isOwner = group.creatorId === currentUser.id;
 
   const getInitials = (name: string) => {
     return name?.split(' ').map(n => n[0]).join('') || 'U';
@@ -44,6 +46,14 @@ export default async function GroupPage({ params }: { params: { groupId: string 
               <p className="text-muted-foreground">{group.members.length} members</p>
             </div>
             <div className="ml-auto flex gap-2">
+                {isOwner && (
+                    <Button asChild variant="outline">
+                        <Link href={`/groups/${group.id}/add-members`}>
+                            <UserPlus className="mr-2 h-4 w-4"/>
+                            Add Members
+                        </Link>
+                    </Button>
+                )}
                 <Button asChild>
                     <Link href={`/groups/${group.id}/add-expense`}>
                         <PlusCircle className="mr-2 h-4 w-4"/>
@@ -102,17 +112,19 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                               ) : (
                                                 <div className="flex items-center gap-2">
                                                     <Badge variant="secondary">Pending</Badge>
-                                                    <Dialog>
-                                                      <DialogTrigger asChild>
-                                                        <Button variant="ghost" size="sm"><Handshake className="h-4 w-4 mr-1"/>Send Reminder</Button>
-                                                      </DialogTrigger>
-                                                      <DialogContent>
-                                                          <DialogHeader>
-                                                            <DialogTitle>Send a Gentle Reminder</DialogTitle>
-                                                          </DialogHeader>
-                                                          <GentleReminderForm recipient={member} expense={expense} groupName={group.name} />
-                                                      </DialogContent>
-                                                    </Dialog>
+                                                    {isOwner && (
+                                                        <Dialog>
+                                                        <DialogTrigger asChild>
+                                                            <Button variant="ghost" size="sm"><Handshake className="h-4 w-4 mr-1"/>Send Reminder</Button>
+                                                        </DialogTrigger>
+                                                        <DialogContent>
+                                                            <DialogHeader>
+                                                                <DialogTitle>Send a Gentle Reminder</DialogTitle>
+                                                            </DialogHeader>
+                                                            <GentleReminderForm recipient={member} expense={expense} groupName={group.name} />
+                                                        </DialogContent>
+                                                        </Dialog>
+                                                    )}
                                                 </div>
                                               )}
                                             </li>
