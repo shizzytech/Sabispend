@@ -314,6 +314,24 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
               </div>
             )}
           </div>
+
+          {process.env.NODE_ENV === 'development' && user && (
+            <Card className="mt-8 bg-amber-50/50 border-amber-200">
+                <CardHeader>
+                    <CardTitle className="text-amber-900">🐞 Debug Panel (Dev Only)</CardTitle>
+                    <CardDescription>
+                        This panel shows the current user's identity details to help debug issues.
+                    </CardDescription>
+                </CardHeader>
+                <CardContent className="text-sm space-y-2 font-mono text-amber-800">
+                    <p><strong>Auth UID (auth.users.id):</strong> {authUser?.id || 'N/A'}</p>
+                    <p><strong>Canonical User ID (users.id):</strong> {user.id}</p>
+                    <p><strong>Phone Hash:</strong> {user.phone_hash}</p>
+                    <p><strong>Group Memberships Count:</strong> {groupIds.length}</p>
+                </CardContent>
+            </Card>
+          )}
+
         </div>
       </main>
     </div>

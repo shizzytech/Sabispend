@@ -30,7 +30,7 @@ export async function requireAuthUser() {
  * It handles authenticated users, guests with a cookie, and creating new user profiles.
  * @returns The user profile from the `users` table, or null if not identifiable.
  */
-export async function getCurrentUser() {
+export async function getCurrentUser(): Promise<{ id: string; display_name: string | null; phone_hash: string; } | null> {
     const cookieStore = cookies();
     const supabase = createClient();
 
@@ -40,7 +40,7 @@ export async function getCurrentUser() {
         // An authenticated user's identity is canonical. Find their app-specific user profile.
         const { data: user } = await supabase
             .from('users')
-            .select('id, display_name')
+            .select('id, display_name, phone_hash')
             .eq('auth_id', authUser.id)
             .single();
 
@@ -62,7 +62,7 @@ export async function getCurrentUser() {
                 avatar_url: authUser.user_metadata.avatar_url,
                 phone_hash: phoneHash,
             })
-            .select('id, display_name')
+            .select('id, display_name, phone_hash')
             .single();
 
         if (createError) {
@@ -78,7 +78,7 @@ export async function getCurrentUser() {
     if (userId) {
         const { data: user } = await supabase
             .from('users')
-            .select('id, display_name')
+            .select('id, display_name, phone_hash')
             .eq('id', userId)
             .single();
         if (user) return user;
