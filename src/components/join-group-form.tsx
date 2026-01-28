@@ -118,10 +118,10 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
     <div className="w-full max-w-sm space-y-6">
       <div className="text-center">
         <h1 className="text-3xl font-headline text-foreground">
-          One last step...
+          Enter your phone number
         </h1>
         <p className="text-muted-foreground mt-2">
-          Enter your details to join "{group.name}".
+          This helps us recognise you in the group.
         </p>
       </div>
 
@@ -139,17 +139,17 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
           <Input
             id="phone"
             type="tel"
-            placeholder="+2348012345678"
+            placeholder="0800 000 0000"
             value={phoneNumber}
             onChange={(e) => setPhoneNumber(e.target.value)}
             required
           />
            <p className="text-xs text-muted-foreground">
-              Use international format (e.g. +234...). This is how the app finds you.
+              No OTP. No spam. No calls.
           </p>
         </div>
         <div className="space-y-2">
-          <Label htmlFor="name">Your Name (optional)</Label>
+          <Label htmlFor="name">Your name (optional)</Label>
           <Input
             id="name"
             type="text"
@@ -158,14 +158,17 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
             onChange={(e) => setDisplayName(e.target.value)}
           />
            <p className="text-xs text-muted-foreground">
-              This is the name people in the group will see.
+              So others know it’s you.
             </p>
         </div>
         <Button type="submit" disabled={loading} className="w-full">
           {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {loading ? 'Joining...' : 'Join Group'}
+          {loading ? 'Joining...' : 'Join now'}
         </Button>
       </form>
+      <p className="text-center text-xs text-muted-foreground">
+        We won’t share your number with anyone.
+      </p>
     </div>
   );
 }
