@@ -70,6 +70,12 @@ export async function getCurrentUser(): Promise<{ id: string; display_name: stri
             return null; // The user is logged in but cannot be represented in the app.
         }
         
+        console.log(JSON.stringify({
+            auth_uid: authUser.id,
+            user_id: newUser!.id,
+            action: 'signup_profile_created'
+        }));
+
         return newUser;
     }
 

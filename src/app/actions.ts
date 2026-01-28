@@ -36,6 +36,12 @@ export async function createGroup(values: CreateGroupValues) {
         return { error: "Could not find your user profile. Please visit the dashboard first to create one." };
     }
 
+    console.log(JSON.stringify({
+        auth_uid: authUser.id,
+        user_id: user.id,
+        action: 'create_group'
+    }));
+
     // 2. Create the group
     const { data: newGroup, error: groupError } = await supabase
         .from('groups')
