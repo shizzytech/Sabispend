@@ -42,9 +42,8 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
         groupId: group.id
     });
 
-    setLoading(false);
-
     if (result.error) {
+      setLoading(false);
       setError(result.error);
     } else {
       toast({
@@ -55,6 +54,20 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
       router.refresh();
     }
   };
+
+  if (loading) {
+    return (
+      <div className="w-full max-w-md space-y-4 text-center animate-in fade-in">
+        <Loader2 className="mx-auto h-12 w-12 animate-spin text-primary" />
+        <h1 className="text-3xl font-headline text-foreground">
+          Adding you to the group…
+        </h1>
+        <p className="text-muted-foreground">
+          Just a moment please 🙏🏽
+        </p>
+      </div>
+    );
+  }
 
   if (step === 'landing') {
     return (
@@ -161,9 +174,8 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
               So others know it’s you.
             </p>
         </div>
-        <Button type="submit" disabled={loading} className="w-full">
-          {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {loading ? 'Joining...' : 'Join now'}
+        <Button type="submit" className="w-full">
+          Join now
         </Button>
       </form>
       <p className="text-center text-xs text-muted-foreground">
