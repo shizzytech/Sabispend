@@ -144,7 +144,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                  <Card>
                     <CardHeader>
                         <CardTitle>Group Summary</CardTitle>
-                        <CardDescription>A clear summary of everyone's balance.</CardDescription>
+                        <CardDescription>A summary of where everyone stands. The goal is to get everyone to "All clear."</CardDescription>
                     </CardHeader>
                     <CardContent>
                        <ul className="space-y-3">
