@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle, Loader2, Lock } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { joinGroup } from '@/app/actions';
 
@@ -16,6 +16,7 @@ type GroupInfo = {
 }
 
 export function JoinGroupForm({ group }: { group: GroupInfo }) {
+  const [step, setStep] = useState<'landing' | 'form'>('landing');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -47,22 +48,46 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
         title: "You're in!",
         description: `You have successfully joined the group "${group.name}".`,
       });
-      // In a real app, we'd store a participant_id locally
-      // and then redirect. For now, just a simple redirect.
-      // We also refresh to make sure the new member list is fetched on the group page.
       router.push(`/groups/${group.id}`);
       router.refresh();
     }
   };
 
+  if (step === 'landing') {
+    return (
+      <div className="w-full max-w-md space-y-6 text-center">
+        <h1 className="text-3xl font-headline text-foreground">
+          You’re invited to join a group
+        </h1>
+        <p className="text-2xl text-muted-foreground font-semibold">
+          “{group.name}”
+        </p>
+        <p className="text-lg text-muted-foreground mt-2">
+          Track shared expenses and contributions together — no stress, no arguments.
+        </p>
+        
+        <div className="!mt-10">
+          <Button onClick={() => setStep('form')} className="w-full" size="lg">Continue</Button>
+          <p className="text-sm text-muted-foreground mt-2">No signup required</p>
+        </div>
+
+        <div className="!mt-6 p-3 bg-muted/50 rounded-lg text-sm text-muted-foreground flex items-center justify-center gap-2 text-left">
+            <Lock className="h-4 w-4 flex-shrink-0" />
+            <span>Your phone number is only used to identify you in this group.</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Form step
   return (
     <div className="w-full max-w-sm space-y-6">
       <div className="text-center">
         <h1 className="text-3xl font-headline text-foreground">
-          Join "{group.name}"
+          One last step...
         </h1>
         <p className="text-muted-foreground mt-2">
-          Enter your details to join the group. No signup required.
+          Enter your details to join "{group.name}".
         </p>
       </div>
 
@@ -86,7 +111,7 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
             required
           />
            <p className="text-xs text-muted-foreground">
-              Use international format (e.g. +234...).
+              Use international format (e.g. +234...). This is how the app finds you.
           </p>
         </div>
         <div className="space-y-2">
@@ -98,6 +123,9 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
           />
+           <p className="text-xs text-muted-foreground">
+              This is the name people in the group will see.
+            </p>
         </div>
         <Button type="submit" disabled={loading} className="w-full">
           {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
