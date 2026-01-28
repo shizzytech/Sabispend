@@ -12,7 +12,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { PlusCircle } from 'lucide-react';
-import { logout } from '@/app/actions';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -40,6 +39,12 @@ export default function Header() {
 
     getUser();
   }, [router]);
+
+  const handleLogout = async () => {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    router.push('/login');
+  };
 
   if (loading) {
     return (
@@ -123,11 +128,9 @@ export default function Header() {
                   <Link href="/settings">Settings</Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <form action={logout}>
-                  <DropdownMenuItem asChild>
-                    <button type="submit" className="w-full">Log out</button>
-                  </DropdownMenuItem>
-                </form>
+                <DropdownMenuItem onClick={handleLogout} className="cursor-pointer">
+                    Log out
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </nav>
