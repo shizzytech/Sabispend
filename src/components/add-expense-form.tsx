@@ -26,7 +26,6 @@ import { useToast } from "@/hooks/use-toast";
 import { useRouter } from "next/navigation";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
-import { type Group } from "@/lib/definitions";
 import { Loader2 } from "lucide-react";
 import {
   Dialog,
@@ -37,11 +36,12 @@ import {
   DialogFooter,
   DialogClose,
 } from "@/components/ui/dialog";
+import { addExpense } from "@/app/actions";
 
 const formSchema = z.object({
-  description: z.string().optional(),
+  description: z.string().min(1, "Please enter a description."),
   amount: z.coerce.number({ required_error: "Please enter an amount." }).min(0.01, "Amount must be greater than 0."),
-  paidBy: z.string({ required_error: "Please select who paid." }),
+  paidBy: z.string({ required_error: "Please select who paid." }), // This will be participant_id
   category: z.string({ required_error: "Please select a category." }),
   splitType: z.enum(["equal", "custom"], {
     required_error: "You need to select a split type.",
@@ -53,7 +53,8 @@ const formSchema = z.object({
 }).refine((data) => {
   if (data.splitType === 'custom' && data.customSplits) {
     const totalCustom = data.customSplits.reduce((acc, split) => acc + split.amount, 0);
-    return Math.abs(data.amount - totalCustom) < 0.01; // Tolerance for floating point
+    // Use a small tolerance for floating point comparisons
+    return Math.abs(data.amount - totalCustom) < 0.01;
   }
   return true;
 }, {
@@ -63,7 +64,11 @@ const formSchema = z.object({
 
 
 type AddExpenseFormProps = {
-    group: Group;
+    group: {
+      id: string;
+      name: string;
+      members: { id: string; name: string; }[]
+    };
 }
 
 export function AddExpenseForm({ group }: AddExpenseFormProps) {
@@ -71,6 +76,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
   const router = useRouter();
   const [isLoading, setIsLoading] = React.useState(false);
   const [showPreview, setShowPreview] = React.useState(false);
+  const [formValues, setFormValues] = React.useState<z.infer<typeof formSchema> | null>(null);
   const [previewSplits, setPreviewSplits] = React.useState<{ name: string; amount: number }[]>([]);
 
   const form = useForm<z.infer<typeof formSchema>>({
@@ -90,6 +96,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
 
 
   function onSubmit(values: z.infer<typeof formSchema>) {
+    setFormValues(values);
     let splits: { userId: string, amount: number }[];
     if (values.splitType === 'equal') {
       const splitAmount = values.amount / group.members.length;
@@ -113,21 +120,46 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
     setShowPreview(true);
   }
 
-  function handleConfirmSplit() {
+  async function handleConfirmSplit() {
+    if (!formValues) return;
+    
     setIsLoading(true);
     setShowPreview(false);
     
-    const values = form.getValues();
-    console.log(values);
-    // This is a mock submission.
-    setTimeout(() => {
+    let splits: { userId: string, amount: number }[];
+    if (formValues.splitType === 'equal') {
+        const memberCount = group.members.length;
+        const splitAmount = memberCount > 0 ? formValues.amount / memberCount : 0;
+        splits = group.members.map(member => ({
+            userId: member.id,
+            amount: splitAmount
+        }));
+    } else {
+        splits = formValues.customSplits!;
+    }
+
+    const result = await addExpense({
+        ...formValues,
+        groupId: group.id,
+        splits,
+    });
+
+    setIsLoading(false);
+
+    if (result.error) {
+        toast({
+            variant: "destructive",
+            title: "Failed to add expense",
+            description: result.error,
+        });
+    } else {
         toast({
             title: "Expense Added",
-            description: `${values.description || 'The expense'} of ₦${values.amount.toLocaleString()} has been added.`,
+            description: `${formValues.description || 'The expense'} of ₦${formValues.amount.toLocaleString()} has been added.`,
         });
         router.push(`/groups/${group.id}`);
-        setIsLoading(false);
-    }, 1000);
+        router.refresh();
+    }
   }
 
   const categories = ["Fuel", "Food", "Rent", "Utilities", "Contribution", "Other"];
@@ -185,7 +217,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
                 name="description"
                 render={({ field }) => (
                     <FormItem>
-                    <FormLabel>Add a note (optional)</FormLabel>
+                    <FormLabel>Add a note</FormLabel>
                     <FormControl>
                         <Input placeholder="e.g. 'Ibadan trip fuel'" {...field} />
                     </FormControl>

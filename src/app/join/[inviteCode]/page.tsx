@@ -1,11 +1,16 @@
 import { notFound } from 'next/navigation';
-import { getGroupByInviteCode } from '@/lib/data';
 import { JoinGroupForm } from '@/components/join-group-form';
+import { createClient } from '@/lib/supabase/server';
 
 export default async function JoinPage({ params }: { params: { inviteCode: string } }) {
-  const group = getGroupByInviteCode(params.inviteCode);
+  const supabase = createClient();
+  const { data: group, error } = await supabase
+    .from('groups')
+    .select('id, name')
+    .eq('invite_code', params.inviteCode.toUpperCase())
+    .single();
 
-  if (!group) {
+  if (error || !group) {
     notFound();
   }
 

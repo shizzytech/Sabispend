@@ -8,9 +8,14 @@ import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { type Group } from '@/lib/definitions';
+import { joinGroup } from '@/app/actions';
 
-export function JoinGroupForm({ group }: { group: Group }) {
+type GroupInfo = {
+    id: string;
+    name: string;
+}
+
+export function JoinGroupForm({ group }: { group: GroupInfo }) {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -20,27 +25,34 @@ export function JoinGroupForm({ group }: { group: Group }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Basic validation
-    if (!phoneNumber.startsWith('+234') || phoneNumber.length < 14) {
-      setError('Please enter a valid Nigerian phone number starting with +234, e.g., +234 801 234 5678.');
+    if (!phoneNumber) {
+      setError('Please enter your phone number.');
       return;
     }
     setLoading(true);
     setError(null);
     
-    // Mock backend logic
-    console.log(`Joining group ${group.name} with phone ${phoneNumber} and name ${displayName}`);
-    
-    setTimeout(() => {
-      setLoading(false);
+    const result = await joinGroup({
+        phoneNumber,
+        displayName,
+        groupId: group.id
+    });
+
+    setLoading(false);
+
+    if (result.error) {
+      setError(result.error);
+    } else {
       toast({
         title: "You're in!",
         description: `You have successfully joined the group "${group.name}".`,
       });
       // In a real app, we'd store a participant_id locally
-      // and then redirect.
+      // and then redirect. For now, just a simple redirect.
+      // We also refresh to make sure the new member list is fetched on the group page.
       router.push(`/groups/${group.id}`);
-    }, 1000);
+      router.refresh();
+    }
   };
 
   return (
@@ -68,11 +80,14 @@ export function JoinGroupForm({ group }: { group: Group }) {
           <Input
             id="phone"
             type="tel"
-            placeholder="+234 801 234 5678"
+            placeholder="+2348012345678"
             value={phoneNumber}
             onChange={(e) => setPhoneNumber(e.target.value)}
             required
           />
+           <p className="text-xs text-muted-foreground">
+              Use international format (e.g. +234...).
+          </p>
         </div>
         <div className="space-y-2">
           <Label htmlFor="name">Your Name (optional)</Label>

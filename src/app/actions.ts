@@ -3,6 +3,9 @@
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
+import {-createClient as createBrowserClient} from '@/lib/supabase/client'; // Not needed
+import { SupabaseClient } from '@supabase/supabase-js';
+import crypto from 'crypto';
 
 export async function logout() {
   const supabase = createClient();
@@ -71,4 +74,113 @@ export async function createGroup(values: CreateGroupValues) {
     // Can't redirect from a server action called in a client component.
     // Return the groupId and let the client component handle the redirect.
     return { groupId: newGroup.id };
+}
+
+export async function joinGroup(values: { phoneNumber: string, displayName: string, groupId: string }) {
+    const supabase = createClient();
+
+    // 1. Calculate phone hash
+    const phoneHash = crypto.createHash('sha256').update(values.phoneNumber).digest('hex');
+
+    // 2. Upsert participant
+    const { data: participant, error: participantError } = await supabase
+        .from('participants')
+        .upsert({
+            phone_hash: phoneHash,
+            display_name: values.displayName || null,
+        }, { onConflict: 'phone_hash' })
+        .select('id')
+        .single();
+    
+    if (participantError || !participant) {
+        console.error("Error upserting participant:", participantError);
+        return { error: "Could not create or find your profile." };
+    }
+
+    // 3. Check if already a member
+    const { data: existingMember, error: existingMemberError } = await supabase
+        .from('group_members')
+        .select('id')
+        .eq('group_id', values.groupId)
+        .eq('participant_id', participant.id)
+        .maybeSingle();
+
+    if (existingMember) {
+        // Already a member, just return success
+        revalidatePath(`/groups/${values.groupId}`);
+        return { success: true, participantId: participant.id };
+    }
+    
+    // 4. Add to group_members
+    const { error: memberError } = await supabase
+        .from('group_members')
+        .insert({
+            group_id: values.groupId,
+            participant_id: participant.id,
+            role: 'member',
+        });
+    
+    if (memberError) {
+        console.error("Error adding to group:", memberError);
+        return { error: "Could not add you to the group." };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true, participantId: participant.id };
+}
+
+interface AddExpenseValues {
+  description: string;
+  amount: number;
+  paidBy: string; // participant_id
+  category: string;
+  groupId: string;
+  splits: { userId: string; amount: number }[];
+  isPayWhenYouCan?: boolean;
+}
+
+export async function addExpense(values: AddExpenseValues) {
+    const supabase = createClient();
+
+    // 1. Insert the expense
+    const { data: newExpense, error: expenseError } = await supabase
+        .from('expenses')
+        .insert({
+            group_id: values.groupId,
+            description: values.description,
+            amount: values.amount,
+            paid_by_participant_id: values.paidBy,
+            category: values.category,
+            is_pay_when_you_can: values.isPayWhenYouCan || false,
+        })
+        .select('id')
+        .single();
+
+    if (expenseError || !newExpense) {
+        console.error("Error creating expense:", expenseError);
+        return { error: 'Could not create the expense.' };
+    }
+
+    // 2. Prepare and insert expense splits
+    const splitsToInsert = values.splits.map(split => ({
+        expense_id: newExpense.id,
+        participant_id: split.userId,
+        amount: split.amount,
+        // The person who paid has their share marked as paid automatically
+        is_paid: split.userId === values.paidBy,
+    }));
+
+    const { error: splitsError } = await supabase
+        .from('expense_splits')
+        .insert(splitsToInsert);
+
+    if (splitsError) {
+        console.error("Error creating expense splits:", splitsError);
+        // Rollback expense creation
+        await supabase.from('expenses').delete().eq('id', newExpense.id);
+        return { error: 'Could not create the expense splits.' };
+    }
+    
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true, expenseId: newExpense.id };
 }

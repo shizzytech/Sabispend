@@ -20,7 +20,6 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Send } from 'lucide-react';
-import { type Expense, type User } from '@/lib/definitions';
 
 const FormSchema = z.object({
   tone: z.enum(['friendly', 'neutral', 'very-gentle', 'church', 'housemates', 'event', 'follow-up', 'last-soft-nudge'], {
@@ -29,8 +28,12 @@ const FormSchema = z.object({
 });
 
 type GentleReminderFormProps = {
-  recipient: User;
-  expense: Expense;
+  recipient: { id: string; display_name: string | null };
+  expense: {
+    description: string;
+    is_pay_when_you_can: boolean;
+    expense_splits: { participant_id: string; amount: number }[];
+  };
   groupName: string;
 };
 
@@ -50,15 +53,16 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
     setIsLoading(true);
     setGeneratedMessage('');
 
-    const debtAmount = expense.splits.find(s => s.userId === recipient.id)?.amount || 0;
+    const debtAmount = expense.expense_splits.find(s => s.participant_id === recipient.id)?.amount || 0;
+    const recipientName = recipient.display_name?.split(' ')[0] || 'Friend';
 
     const input: SendReminderInput = {
-      recipientName: recipient.name.split(' ')[0], // Use first name
+      recipientName: recipientName,
       amount: debtAmount,
       reason: expense.description,
       groupName: groupName,
       tone: data.tone,
-      isPayWhenYouCan: expense.isPayWhenYouCan,
+      isPayWhenYouCan: expense.is_pay_when_you_can,
     };
 
     try {
@@ -79,9 +83,11 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
   const handleSend = (channel: 'WhatsApp' | 'SabiSpend') => {
      toast({
         title: 'Reminder Sent',
-        description: `Your reminder was sent to ${recipient.name} via ${channel}.`,
+        description: `Your reminder was sent to ${recipient.display_name} via ${channel}.`,
       });
   }
+  
+  const debtAmount = expense.expense_splits.find(s => s.participant_id === recipient.id)?.amount || 0;
 
   return (
     <div className="space-y-6">
@@ -96,8 +102,8 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
               <div className="text-sm p-4 bg-accent/10 rounded-lg border">
-                <p><strong>To:</strong> {recipient.name}</p>
-                <p><strong>Amount:</strong> ₦{expense.splits.find(s => s.userId === recipient.id)?.amount.toLocaleString()}</p>
+                <p><strong>To:</strong> {recipient.display_name}</p>
+                <p><strong>Amount:</strong> ₦{debtAmount.toLocaleString()}</p>
                 <p><strong>For:</strong> {expense.description} ({groupName})</p>
               </div>
 

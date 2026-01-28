@@ -1,17 +1,40 @@
 import Header from "@/components/header";
 import { AddExpenseForm } from "@/components/add-expense-form";
-import { getGroupById } from "@/lib/data";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth/require-user";
+import { createClient } from "@/lib/supabase/server";
 
 export default async function AddExpensePage({ params }: { params: { groupId: string } }) {
   await requireUser();
+  const supabase = createClient();
 
-  const group = getGroupById(params.groupId);
+  const { data: groupData, error } = await supabase
+    .from('groups')
+    .select(`
+        id,
+        name,
+        group_members (
+            participants ( id, display_name )
+        )
+    `)
+    .eq('id', params.groupId)
+    .single();
 
-  if (!group) {
+  if (error || !groupData) {
     notFound();
   }
+
+  // The form component expects a simpler structure for members.
+  const group = {
+    id: groupData.id,
+    name: groupData.name,
+    members: groupData.group_members.map(m => ({
+        id: m.participants!.id,
+        name: m.participants!.display_name || 'Unknown User',
+        avatarUrl: '', // Not needed for this form
+        email: '' // Not needed for this form
+    }))
+  };
   
   return (
     <div className="flex min-h-screen w-full flex-col">

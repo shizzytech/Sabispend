@@ -1,58 +1,72 @@
-'use client';
-
 import * as React from 'react';
 import Header from '@/components/header';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { groups, currentUser, users } from '@/lib/data';
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { UploadCloud, FileText } from 'lucide-react';
-import { UploadProofDialog } from '@/components/upload-proof-dialog';
+import { FileText } from 'lucide-react';
 import Link from 'next/link';
+import { requireUser } from '@/lib/auth/require-user';
+import { createClient } from '@/lib/supabase/server';
+import MyDebtsPageContent from '@/components/my-debts-page-content';
 
+export default async function MyDebtsPage() {
+    const user = await requireUser();
+    const supabase = createClient();
 
-type PendingShare = {
-  to: string;
-  toAvatar: string;
-  toInitials: string;
-  amount: number;
-  for: string;
-  group: string;
-  groupId: string;
-};
+    const { data: participant } = await supabase
+        .from('participants')
+        .select('id')
+        .eq('user_id', user.id)
+        .single();
+    
+    if (!participant) {
+        return (
+            <div className="flex min-h-screen w-full flex-col">
+                <Header />
+                <main className="flex-1 flex items-center justify-center">
+                    <p>Could not find your participant profile.</p>
+                </main>
+            </div>
+        )
+    }
 
-export default function MyDebtsPage() {
-  const [selectedShare, setSelectedShare] = React.useState<PendingShare | null>(null);
-  const [isDialogOpen, setIsDialogOpen] = React.useState(false);
+    const currentParticipantId = participant.id;
 
-  const currentUserId = currentUser.id;
-  
-  const pendingShares: PendingShare[] = [];
+    const { data: splits, error } = await supabase
+        .from('expense_splits')
+        .select(`
+            amount,
+            is_paid,
+            expenses!inner(
+                id,
+                description,
+                paid_by_participant_id,
+                groups!inner(id, name),
+                participants!inner(id, display_name, avatar_url)
+            )
+        `)
+        .eq('participant_id', currentParticipantId)
+        .eq('is_paid', false)
+        .neq('expenses.paid_by_participant_id', currentParticipantId);
 
-  groups.forEach(group => {
-    group.expenses.forEach(expense => {
-      const userSplit = expense.splits.find(s => s.userId === currentUserId);
-      if (userSplit && expense.paidBy !== currentUserId && !userSplit.isPaid) {
-        const payer = users.find(u => u.id === expense.paidBy);
-        if(payer) {
-          pendingShares.push({ 
-            to: payer.name, 
-            toAvatar: payer.avatarUrl,
-            toInitials: payer.name?.split(' ').map(n => n[0]).join('') || 'U',
-            amount: userSplit.amount, 
-            for: expense.description, 
+    if (error) {
+        console.error("Error fetching my debts:", error);
+    }
+    
+    const pendingShares = splits?.map(split => {
+        const expense = split.expenses as any; // Type casting for simplicity
+        const payer = expense.participants;
+        const group = expense.groups;
+        return {
+            to: payer.display_name || 'Someone',
+            toAvatar: payer.avatar_url,
+            toInitials: (payer.display_name || 'S').split(' ').map((n:string) => n[0]).join(''),
+            amount: split.amount,
+            for: expense.description,
             group: group.name,
             groupId: group.id
-          });
         }
-      }
-    });
-  });
-
-  const handleUploadClick = (share: PendingShare) => {
-    setSelectedShare(share);
-    setIsDialogOpen(true);
-  };
+    }) || [];
   
   return (
     <>
@@ -71,40 +85,7 @@ export default function MyDebtsPage() {
             </div>
             
             {pendingShares.length > 0 ? (
-              <div className="space-y-4">
-                {pendingShares.map((share, i) => (
-                  <Card key={i}>
-                    <CardContent className="p-4 grid grid-cols-1 md:grid-cols-3 items-center gap-4">
-                      <div className="flex items-center gap-4 col-span-1">
-                        <Avatar className="h-12 w-12">
-                          <AvatarImage src={share.toAvatar} />
-                          <AvatarFallback>{share.toInitials}</AvatarFallback>
-                        </Avatar>
-                        <div>
-                          <p className="text-sm text-muted-foreground">Your share to</p>
-                          <p className="font-semibold">{share.to}</p>
-                        </div>
-                      </div>
-                      
-                      <div className="col-span-1">
-                        <p className="font-bold text-xl md:text-center">₦{share.amount.toLocaleString()}</p>
-                        <p className="text-sm text-muted-foreground md:text-center">for "{share.for}"</p>
-                         <p className="text-sm text-muted-foreground md:text-center">
-                           in <Link href={`/groups/${share.groupId}`} className="font-medium text-primary hover:underline">{share.group}</Link>
-                         </p>
-                      </div>
-
-                      <div className="flex justify-end items-center gap-2 col-span-1">
-                         <Button variant="outline" size="sm" className="bg-transparent" disabled>Remind Me Later</Button>
-                         <Button size="sm" onClick={() => handleUploadClick(share)}>
-                            <UploadCloud className="mr-2 h-4 w-4" />
-                            I've Paid
-                         </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
+                <MyDebtsPageContent pendingShares={pendingShares} />
             ) : (
               <div className="text-center py-20 border-2 border-dashed rounded-lg">
                 <FileText className="mx-auto h-12 w-12 text-muted-foreground" />
@@ -120,13 +101,6 @@ export default function MyDebtsPage() {
           </div>
         </main>
       </div>
-      {selectedShare && (
-        <UploadProofDialog 
-          share={selectedShare} 
-          open={isDialogOpen}
-          onOpenChange={setIsDialogOpen}
-        />
-      )}
     </>
   );
 }
