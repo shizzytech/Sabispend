@@ -1,3 +1,4 @@
+
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { type NextRequest, NextResponse } from 'next/server';
 
@@ -27,25 +28,27 @@ export async function middleware(request: NextRequest) {
   );
 
   // This will refresh the session if expired.
+  // Important! Must be called while using the middleware inside of `request`.
   const { data: { user } } = await supabase.auth.getUser();
 
   const { pathname } = request.nextUrl;
 
   const publicRoutes = ['/', '/login'];
-  // Protected routes are all routes except public ones and specific handlers
+  
+  // Prevent logged-in users from accessing public routes
+  if (user && publicRoutes.includes(pathname)) {
+    return NextResponse.redirect(new URL('/dashboard', request.url))
+  }
+  
+  // Protect routes that are not public and not part of the auth flow
   const isProtectedRoute = !publicRoutes.includes(pathname) &&
                          !pathname.startsWith('/auth/callback') &&
                          !pathname.startsWith('/join/');
-
-  if (user && publicRoutes.includes(pathname)) {
-    // If user is logged in and tries to access login or home page, redirect to dashboard
-    return NextResponse.redirect(new URL('/dashboard', request.url));
-  }
   
   if (!user && isProtectedRoute) {
-    // If user is not logged in and tries to access a protected route, redirect to login
-    return NextResponse.redirect(new URL('/login', request.url));
+    return NextResponse.redirect(new URL('/login', request.url))
   }
+
 
   return response;
 }
