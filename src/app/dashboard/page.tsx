@@ -14,69 +14,55 @@ import { ArrowDownLeft, ArrowUpRight, PlusCircle, ArrowRight } from 'lucide-reac
 import { createClient } from '@/lib/supabase/server';
 import type { Group, Expense, ExpenseSplit } from '@/lib/definitions';
 import { redirect } from 'next/navigation';
+import { getCurrentParticipant } from '@/lib/auth/require-user';
 
-export default async function Dashboard() {
+export default async function Dashboard({ searchParams }: { searchParams?: { [key: string]: string | string[] | undefined } }) {
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
+  const continueAsGuest = searchParams?.continue_as_guest === 'true';
 
-  if (!user) {
-    // This should not be reachable due to the layout guard, but it's a good practice.
+  // The layout already called requireParticipant, but we call it again to get the data.
+  const participant = await getCurrentParticipant();
+  
+  if (!participant) {
+    // This should not happen because of the layout, but as a safeguard:
     redirect('/login');
   }
 
-
-  // Ensure a participant profile exists for the logged-in user.
-  // This covers both Google and email sign-ups.
-  const { data: participantData, error: participantError } = await supabase
-    .from('participants')
-    .upsert({
-        user_id: user.id,
-        // Use fallbacks for email/password users who won't have this metadata initially
-        display_name: user.user_metadata.full_name || user.email,
-        avatar_url: user.user_metadata.avatar_url,
-        // Using email as a unique identifier for all authenticated users (group owners)
-        phone_hash: user.email!, 
-    }, { onConflict: 'user_id' })
-    .select('id, display_name')
-    .single();
-
-  // If upsert fails for a reason other than the row already existing, show an error.
-  if (participantError && participantError.code !== '23505') { // 23505 is unique_violation
-    console.error('Error ensuring participant profile:', participantError);
-    return (
-        <div className="flex min-h-screen w-full flex-col">
-            <Header />
-            <main className="flex-1 flex items-center justify-center p-4">
-                <Card>
-                    <CardHeader>
-                        <CardTitle>An Error Occurred</CardTitle>
-                        <CardDescription>Could not create or retrieve your user profile. Please try again later.</CardDescription>
-                    </CardHeader>
-                </Card>
-            </main>
-        </div>
-    )
+  // If it's a guest (no user) and they haven't explicitly chosen to continue, show the upgrade page.
+  if (!user && !continueAsGuest) {
+    redirect('/upgrade');
   }
   
-  // After upsert, if participantData is null, it means there was a conflict and the data wasn't returned.
-  // We need to fetch it separately in that case.
-  const participant = participantData ?? (await supabase.from('participants').select('id, display_name').eq('user_id', user.id).single()).data;
-  
-  if (!participant) {
-    return (
-        <div className="flex min-h-screen w-full flex-col">
-            <Header />
-            <main className="flex-1 flex items-center justify-center p-4">
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Profile Not Found</CardTitle>
-                        <CardDescription>We couldn't find your participant profile. Please try logging out and back in.</CardDescription>
-                    </CardHeader>
-                </Card>
-            </main>
-        </div>
-    )
+  // If it IS a logged-in user, ensure their participant profile is up-to-date.
+  if (user) {
+    const { error: participantError } = await supabase
+      .from('participants')
+      .upsert({
+          user_id: user.id,
+          display_name: user.user_metadata.full_name || user.email,
+          avatar_url: user.user_metadata.avatar_url,
+          phone_hash: user.email!, // Using email as a unique identifier for authenticated users
+      }, { onConflict: 'user_id' });
+
+    if (participantError && participantError.code !== '23505') { // 23505 is unique_violation
+        console.error('Error ensuring participant profile:', participantError);
+        return (
+            <div className="flex min-h-screen w-full flex-col">
+                <Header />
+                <main className="flex-1 flex items-center justify-center p-4">
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>An Error Occurred</CardTitle>
+                            <CardDescription>Could not create or retrieve your user profile. Please try again later.</CardDescription>
+                        </CardHeader>
+                    </Card>
+                </main>
+            </div>
+        )
+    }
   }
+
 
   const currentParticipantId = participant.id;
   const currentUserName = participant.display_name || 'Friend';
