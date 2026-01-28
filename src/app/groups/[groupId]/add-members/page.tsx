@@ -6,16 +6,21 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Separator } from "@/components/ui/separator";
 import Link from "next/link";
 import { Share2, UserPlus, ArrowRight } from "lucide-react";
-import { getGroupById } from "@/lib/data";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth/require-user";
+import { createClient } from "@/lib/supabase/server";
 
 export default async function AddMembersPage({ params }: { params: { groupId: string } }) {
   await requireUser();
+  const supabase = createClient();
 
-  const group = getGroupById(params.groupId);
+  const { data: group, error } = await supabase
+    .from('groups')
+    .select('id, name, invite_code')
+    .eq('id', params.groupId)
+    .single();
 
-  if (!group) {
+  if (error || !group) {
     notFound();
   }
     
@@ -60,7 +65,7 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
             </CardHeader>
             <CardContent className="flex flex-col sm:flex-row items-center justify-between gap-4">
                 <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
-                    https://sabispend.app/join/{group.inviteCode}
+                    https://sabispend.app/join/{group.invite_code}
                 </p>
                 <Button variant="outline" className="w-full sm:w-auto flex-shrink-0">
                     Share on WhatsApp

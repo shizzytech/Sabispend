@@ -28,6 +28,9 @@ import Image from "next/image";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Label } from "./ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import React from "react";
+import { Loader2 } from "lucide-react";
+import { createGroup } from "@/app/actions";
 
 const formSchema = z.object({
   name: z.string().min(2, {
@@ -46,6 +49,7 @@ const groupIcons = PlaceHolderImages.filter((img) =>
 export function CreateGroupForm() {
   const { toast } = useToast();
   const router = useRouter();
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
@@ -55,18 +59,31 @@ export function CreateGroupForm() {
     },
   });
 
-  function onSubmit(values: z.infer<typeof formSchema>) {
-    console.log(values);
-    // This is a mock submission. In a real app, you would create the group,
-    // get its new ID, and then redirect.
-    // For now, we'll redirect to the "add members" page for an existing mock group.
-    const mockGroupId = 'group-3'; 
+  async function onSubmit(values: z.infer<typeof formSchema>) {
+    setIsSubmitting(true);
+    const result = await createGroup(values);
     
-    toast({
-      title: "Step 1 Complete",
-      description: `The group "${values.name}" has been created. Now add your members.`,
-    });
-    router.push(`/groups/${mockGroupId}/add-members`);
+    if (result?.error) {
+      toast({
+        variant: "destructive",
+        title: "Failed to create group",
+        description: result.error,
+      });
+       setIsSubmitting(false);
+    } else if (result?.groupId) {
+      toast({
+        title: "Step 1 Complete",
+        description: `The group "${values.name}" has been created. Now add your members.`,
+      });
+      router.push(`/groups/${result.groupId}/add-members`);
+    } else {
+        toast({
+            variant: "destructive",
+            title: "An unexpected error occurred",
+            description: "Please try again.",
+        });
+        setIsSubmitting(false);
+    }
   }
 
   return (
@@ -180,7 +197,8 @@ export function CreateGroupForm() {
               )}
             />
 
-            <Button type="submit" className="w-full">
+            <Button type="submit" className="w-full" disabled={isSubmitting}>
+              {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Continue to Add Members
             </Button>
           </form>
