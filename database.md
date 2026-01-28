@@ -47,12 +47,30 @@ Stores information about each expense-sharing group.
 | `name` | `text` | `NOT NULL` | Name of the group. |
 | `icon_url` | `text` | | URL for the group's icon. |
 | `created_by` | `uuid` | `NOT NULL`, `REFERENCES users(id)` | The authenticated user (`id` from `users` table) who created the group. |
-| `invite_code` | `text` | `UNIQUE`, `NOT NULL` | A short, unique code used to generate the `https://yourapp.com/join/{invite_code}` link. |
 | `created_at`| `timestamptz` | `DEFAULT now()` | Timestamp when the group was created. |
 
-### 4. `group_members`
+### 4. `invites`
 
-Maps participants to the groups they are part of. Includes pending invitations.
+This table manages all invitation tokens, unifying direct, group, and community invites. Each token corresponds to a unique URL.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | `uuid` | `PRIMARY KEY` | The unique identifier for the invite record (token_id). |
+| `token` | `text` | `UNIQUE`, `NOT NULL` | The unique, shareable string used in the invite URL. |
+| `group_id` | `uuid` | `NOT NULL`, `REFERENCES groups(id) ON DELETE CASCADE` | The group this invite is for. |
+| `invited_by` | `uuid` | `NOT NULL`, `REFERENCES participants(id)` | The participant who created the invite (inviter_id). |
+| `invite_type`| `text` | `NOT NULL`, `DEFAULT 'direct'`, `CHECK (invite_type IN ('direct', 'group'))` | `direct` for single-use invites to a specific person, `group` for multi-use broadcast links. |
+| `max_uses` | `integer`| | The maximum number of times this invite can be used. `1` for 'direct' invites. Can be `null` for unlimited. |
+| `used_count` | `integer`| `NOT NULL`, `DEFAULT 0` | The number of times this invite has been successfully used. |
+| `target_participant_id` | `uuid` | `REFERENCES participants(id)` | **Nullable.** For 'direct' invites, this specifies the intended recipient. |
+| `role` | `text` | `NOT NULL`, `DEFAULT 'member'` | The role assigned to the user upon joining (e.g., 'member', 'owner'). |
+| `status` | `text` | `NOT NULL`, `DEFAULT 'active'`, `CHECK (status IN ('active', 'accepted', 'declined', 'expired', 'revoked'))` | The current status of the invite token. |
+| `expires_at`| `timestamptz`| | **Nullable.** Timestamp when the invite becomes invalid. `null` means it never expires. |
+
+
+### 5. `group_members`
+
+Maps participants to the groups they are part of. An entry in this table signifies a confirmed membership.
 
 | Column | Type | Constraints | Description |
 |---|---|---|---|
@@ -60,14 +78,10 @@ Maps participants to the groups they are part of. Includes pending invitations.
 | `group_id` | `uuid` | `NOT NULL`, `REFERENCES groups(id) ON DELETE CASCADE` | Foreign key to the `groups` table. |
 | `participant_id` | `uuid` | `NOT NULL`, `REFERENCES participants(id) ON DELETE CASCADE` | Foreign key to the `participants` table. |
 | `role` | `text` | `NOT NULL`, `CHECK (role IN ('owner', 'member'))` | The role of the participant in the group. |
-| `status` | `text` | `NOT NULL`, `DEFAULT 'pending'`, `CHECK (status IN ('pending', 'joined', 'declined'))` | The status of the membership or invitation. |
-| `invite_token` | `text` | `UNIQUE` | **Nullable.** A unique token for pending invites. |
-| `invite_expires_at` | `timestamptz`| | **Nullable.** Timestamp when the invite token expires. |
-| `invited_by` | `uuid` | `REFERENCES participants(id)` | **Nullable.** The participant who sent the invite. |
-| `joined_at` | `timestamptz`| | Timestamp when the participant joined the group. |
+| `joined_at` | `timestamptz`| `DEFAULT now()` | Timestamp when the participant joined the group. |
 | **UNIQUE** (`group_id`, `participant_id`) |
 
-### 5. `expenses`
+### 6. `expenses`
 
 Stores details about each expense logged in a group.
 
@@ -83,7 +97,7 @@ Stores details about each expense logged in a group.
 | `is_pay_when_you_can` | `boolean` | `DEFAULT false` | Flag for "pay when you can" expenses. |
 | `created_at`| `timestamptz`| `DEFAULT now()` | Timestamp when the expense was logged. |
 
-### 6. `expense_splits`
+### 7. `expense_splits`
 
 Details how an expense is divided among group members.
 
@@ -96,7 +110,7 @@ Details how an expense is divided among group members.
 | `is_paid` | `boolean` | `NOT NULL`, `DEFAULT false` | Whether this share has been paid. |
 | `paid_at` | `timestamptz`| | Timestamp when the share was paid. |
 
-### 7. `payment_proofs`
+### 8. `payment_proofs`
 
 Stores uploaded proof of payment for an expense split.
 
@@ -110,7 +124,7 @@ Stores uploaded proof of payment for an expense split.
 | `status` | `text` | `DEFAULT 'pending'` | Status of the proof (e.g., 'pending', 'confirmed'). |
 | `uploaded_at` | `timestamptz`| `DEFAULT now()` | Timestamp when the proof was uploaded. |
 
-### 8. `reminders`
+### 9. `reminders`
 
 Logs reminders sent for pending expense shares.
 
@@ -130,19 +144,20 @@ Logs reminders sent for pending expense shares.
 
 ### Invite Link Design
 
-- **Format**: `https://yourapp.com/join/{invite_code}`
-- **Function**: The `invite_code` is a short, unique identifier that maps directly to the `groups.invite_code` column. It's designed to be easily shared via messaging apps like WhatsApp.
+- **Format**: `https://yourapp.com/invite/{token}`
+- **Function**: The `token` is a unique string that maps to the `invites` table. It's designed to be easily shared via messaging apps like WhatsApp and can be configured for single or multiple uses.
 
 ### Member (Participant) Join Flow
 
-1.  **Click Invite Link**: User clicks a link like `https://yourapp.com/join/ABX92K`. The app opens and validates the code.
-2.  **Enter Details**: The UI shows a page to join the group, asking for a **phone number** and an optional display name. There is no password or OTP step.
+1.  **Click Invite Link**: User clicks a link like `https://yourapp.com/invite/{token}`. The app opens and validates the token from the `invites` table.
+2.  **Enter Details**: If it's a group/broadcast invite, the UI shows a page to join the group, asking for a **phone number** and an optional display name. There is no password or OTP step. For a direct invite, this step is skipped as the identity is already known.
 3.  **Backend Creates Identity**: On submission, the backend performs an atomic transaction:
     - It calculates the `phone_hash` from the provided phone number.
     - It searches the `participants` table for an existing record with that hash.
     - If a participant does **not** exist, it creates a new one.
     - It then checks if the participant is already a member of the target group.
     - If not, it creates a new entry in the `group_members` table, linking the `participant_id` and `group_id`.
+    - It updates the `invites` table (e.g., increments `used_count`, changes `status`).
 4.  **Local Session**: The app stores the `participant_id` in the user's local device storage. This ID acts as their session, allowing them to view balances, upload proof, and see history without logging in again.
 
 ### Auto Sign-In for Returning Participants
