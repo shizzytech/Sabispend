@@ -45,9 +45,9 @@ export function DeclineFlow({ token, groupName, inviterName }: DeclineFlowProps)
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
         <div className="w-full max-w-md space-y-6">
-          <h1 className="text-4xl font-headline text-foreground">👍 All good</h1>
+          <h1 className="text-4xl font-headline text-foreground">No worries 👍</h1>
           <p className="text-lg text-muted-foreground">You’ve declined the invite to {groupName}.</p>
-          <p className="text-lg text-muted-foreground mt-2">Nothing else will happen — no stress.</p>
+          <p className="text-lg text-muted-foreground mt-2">You won’t receive reminders from this group.</p>
           <div className="w-full pt-4">
             <Button size="lg" className="w-full" asChild>
               <Link href="/">Close page</Link>
