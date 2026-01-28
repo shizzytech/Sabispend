@@ -1,30 +1,70 @@
-import { declineInvite } from "@/app/actions";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import Link from "next/link";
+import { createClient } from '@/lib/supabase/server';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import Link from 'next/link';
+import { DeclineFlow } from '@/components/decline-flow';
 
 export default async function DeclineInvitePage({ params }: { params: { token: string } }) {
-  const result = await declineInvite(params.token);
+  const supabase = createClient();
+
+  const { data: invite, error } = await supabase
+    .from('group_members')
+    .select(`
+        status,
+        groups (id, name),
+        participants!group_members_invited_by_fkey (display_name)
+    `)
+    .eq('invite_token', params.token)
+    .single();
+
+  if (error || !invite || !invite.groups) {
+    return (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
+            <Card className="w-full max-w-sm">
+                <CardHeader>
+                    <CardTitle>Invalid Invite Link</CardTitle>
+                </CardHeader>
+                <CardContent>
+                    <p className="text-muted-foreground">
+                        This invite link isn’t valid anymore. Ask the group owner for a new one.
+                    </p>
+                    <Button asChild className="mt-6 w-full">
+                        <Link href="/">Go to Homepage</Link>
+                    </Button>
+                </CardContent>
+            </Card>
+        </div>
+    );
+  }
+  
+  if (invite.status !== 'pending') {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
+            <Card className="w-full max-w-sm">
+                <CardHeader>
+                    <CardTitle>Invite Already Used</CardTitle>
+                </CardHeader>
+                <CardContent>
+                    <p className="text-muted-foreground">
+                        This invitation has already been accepted or declined.
+                    </p>
+                    <Button asChild className="mt-6 w-full">
+                        <Link href="/">Go to Homepage</Link>
+                    </Button>
+                </CardContent>
+            </Card>
+        </div>
+      );
+  }
+
+  const group = invite.groups;
+  const inviter = invite.participants;
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle>
-            {result.error ? "An Error Occurred" : "Invitation Declined"}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-muted-foreground">
-            {result.error
-              ? result.error
-              : `👍 No worries. You won’t receive messages from this group again.`}
-          </p>
-          <Button asChild className="mt-6 w-full">
-            <Link href="/">Go to Homepage</Link>
-          </Button>
-        </CardContent>
-      </Card>
-    </div>
+    <DeclineFlow 
+        token={params.token}
+        groupName={group.name}
+        inviterName={inviter?.display_name || 'A friend'}
+    />
   );
 }
