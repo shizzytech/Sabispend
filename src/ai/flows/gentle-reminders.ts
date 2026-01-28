@@ -34,6 +34,13 @@ Just a gentle reminder about ₦${input.amount} for "${input.reason}".
 Please pay whenever it’s convenient for you 💛`;
     return { message };
   }
+  if (input.tone === 'friendly') {
+    const message = `Hey ${input.recipientName} 😊
+Just a quick heads-up about ₦${input.amount} for "${input.reason}".
+
+No rush at all 👍🏽`;
+    return { message };
+  }
   return sendReminderFlow(input);
 }
 
@@ -46,10 +53,7 @@ const prompt = ai.definePrompt({
 
   Craft a gentle reminder for {{recipientName}} about their pending contribution of ₦{{amount}} for "{{reason}}" in the "{{groupName}}" group.
 
-  The tone of the message must be {{tone}}.
-
-  - If 'friendly', be warm and casual, like a friend sending a light reminder.
-  - If 'neutral', be polite and straightforward, focused on clarity.
+  The tone of the message must be neutral. Be polite and straightforward, focused on clarity.
 
   Core Rules (Non-negotiable):
   - Clarity over cleverness: The message must be easy to understand.
