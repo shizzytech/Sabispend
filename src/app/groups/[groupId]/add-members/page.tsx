@@ -210,6 +210,7 @@ Decline if not.`;
                 </p>
                 <Button variant="outline" asChild className="w-full sm:w-auto flex-shrink-0">
                     <Link href={communityWhatsappLink} target="_blank">
+                        <Share2 className="mr-2 h-4 w-4" />
                         Share to Community
                     </Link>
                 </Button>
