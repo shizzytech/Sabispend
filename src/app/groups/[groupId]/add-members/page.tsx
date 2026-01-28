@@ -32,27 +32,50 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
 
   const inviterName = participant?.display_name?.split(' ')[0] || 'A friend';
 
-  const { data: group, error } = await supabase
+  const { data: group, error: groupError } = await supabase
     .from('groups')
-    .select('id, name, invite_code')
+    .select('id, name')
     .eq('id', params.groupId)
     .single();
 
-  if (error || !group) {
+  if (groupError || !group) {
     notFound();
   }
+  
+  const { data: communityInvite } = await supabase
+    .from('invites')
+    .select('token')
+    .eq('group_id', group.id)
+    .eq('invite_type', 'group')
+    .eq('status', 'active')
+    .maybeSingle();
 
-  const { data: membersData } = await supabase
+  const { data: joinedMembersData } = await supabase
     .from('group_members')
-    .select('status, role, invite_token, participants (id, display_name, avatar_url)')
-    .eq('group_id', params.groupId)
+    .select('role, participants (id, display_name, avatar_url)')
+    .eq('group_id', params.groupId);
 
-  const members = membersData?.map(m => ({
-    status: m.status,
+  const { data: pendingInvitesData } = await supabase
+    .from('invites')
+    .select('token, role, status, participants!invites_target_participant_id_fkey(id, display_name, avatar_url)')
+    .eq('group_id', params.groupId)
+    .eq('invite_type', 'direct')
+    .in('status', ['active', 'declined']);
+
+  const joinedMembers = joinedMembersData?.map(m => ({
+    status: 'joined',
     role: m.role,
-    invite_token: m.invite_token,
     ...(m.participants || {})
   })) || [];
+
+  const pendingMembers = pendingInvitesData?.map(i => ({
+    status: i.status,
+    role: i.role,
+    invite_token: i.token,
+    ...(i.participants || {})
+  })) || [];
+  
+  const allDisplayMembers = [...joinedMembers, ...pendingMembers];
 
   const constructWhatsappLink = (token: string | null) => {
     if (!token) return '';
@@ -69,13 +92,14 @@ This group tracks shared expenses so nobody forgets who owes who.
 You can accept or decline. No signup needed.`;
     return `https://wa.me/?text=${encodeURIComponent(message)}`;
   }
-
+  
+  const communityInviteCode = communityInvite?.token || '';
   const communityInviteMessage = `Hello everyone 👋
 
 We’re using SabiSpend to track shared expenses for ${group.name}
 (no confusion, no money issues later).
 
-👉 Join here: ${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}
+👉 Join here: ${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${communityInviteCode}
 
 Accept if you’re part of this group.
 Decline if not.`;
@@ -149,37 +173,37 @@ Decline if not.`;
             </CardContent>
           </Card>
           
-           {members && members.length > 0 && (
+           {allDisplayMembers && allDisplayMembers.length > 0 && (
             <Card className="mb-6">
               <CardHeader>
                 <CardTitle>Members</CardTitle>
               </CardHeader>
               <CardContent>
                 <ul className="space-y-3">
-                  {members.filter(m => m.id).map(member => (
-                    <li key={member.id} className="flex items-center justify-between">
+                  {allDisplayMembers.map(member => (
+                    <li key={(member as any).id || (member as any).invite_token} className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
                         <Avatar className="h-9 w-9">
-                          <AvatarImage src={member.avatar_url || undefined} />
-                          <AvatarFallback>{getInitials(member.display_name)}</AvatarFallback>
+                          <AvatarImage src={(member as any).avatar_url || undefined} />
+                          <AvatarFallback>{getInitials((member as any).display_name)}</AvatarFallback>
                         </Avatar>
                         <div className="flex items-center gap-2">
-                            <p className="font-medium">{member.display_name || 'Invited Member'}</p>
+                            <p className="font-medium">{(member as any).display_name || 'Invited Member'}</p>
                              {member.role === 'owner' && <Badge variant="outline">Admin</Badge>}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        {member.status === 'pending' && member.invite_token && (
+                        {member.status === 'active' && (member as any).invite_token && (
                             <>
                                 <Badge variant="outline">Pending</Badge>
                                 <Button variant="outline" size="sm" asChild>
-                                    <Link href={constructWhatsappLink(member.invite_token)} target="_blank">
+                                    <Link href={constructWhatsappLink((member as any).invite_token)} target="_blank">
                                         <Share2 className="mr-2 h-4 w-4"/>
                                         Share
                                     </Link>
                                 </Button>
                                 <form action={revokeDirectInvite}>
-                                    <Input type="hidden" name="token" value={member.invite_token} />
+                                    <Input type="hidden" name="token" value={(member as any).invite_token} />
                                     <Input type="hidden" name="groupId" value={group.id} />
                                     <Button variant="ghost" size="sm" type="submit" className="text-destructive hover:bg-destructive/10 hover:text-destructive">
                                         Revoke
@@ -214,9 +238,9 @@ Decline if not.`;
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
                   <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
-                      {`${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${group.invite_code}`}
+                      {`${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${communityInviteCode}`}
                   </p>
-                  <Button variant="outline" asChild className="w-full sm:w-auto flex-shrink-0">
+                  <Button variant="outline" asChild className="w-full sm:w-auto flex-shrink-0" disabled={!communityInviteCode}>
                       <Link href={communityWhatsappLink} target="_blank">
                           <Share2 className="mr-2 h-4 w-4" />
                           Share to Community
