@@ -21,10 +21,10 @@ export async function getCurrentParticipant() {
     const cookieStore = cookies();
     const supabase = createClient();
 
-    // Priority 1: Authenticated Supabase User (Group Owners)
+    // Priority 1: Authenticated Supabase User
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-        // Try to find an existing participant linked to this auth user
+        // An authenticated user's identity is canonical. Find their app-specific participant profile.
         const { data: participant } = await supabase
             .from('participants')
             .select('id, display_name')
@@ -32,46 +32,14 @@ export async function getCurrentParticipant() {
             .single();
 
         if (participant) {
-            return participant; // Found it, we're done.
+            return participant; // Found the linked profile.
         }
 
-        // If no participant is linked, this is the first time we've seen this auth user.
-        // They might have been a guest, so we need to try and link them.
-        const phone = user.phone;
-        if (phone) {
-             const phoneHash = crypto.createHash('sha256').update(phone).digest('hex');
-             // Check if a guest participant with this phone number exists.
-             const { data: existingGuest } = await supabase
-                .from('participants')
-                .select('id, user_id')
-                .eq('phone_hash', phoneHash)
-                .maybeSingle();
-
-             if (existingGuest && !existingGuest.user_id) {
-                // Found an unlinked guest account with the same phone number. Let's claim it.
-                const { data: updatedParticipant, error: updateError } = await supabase
-                    .from('participants')
-                    .update({
-                        user_id: user.id,
-                        display_name: user.user_metadata.full_name || user.email,
-                        avatar_url: user.user_metadata.avatar_url,
-                    })
-                    .eq('id', existingGuest.id)
-                    .select('id, display_name')
-                    .single();
-                
-                if (!updateError && updatedParticipant) {
-                    return updatedParticipant;
-                }
-                console.error('Error claiming guest participant by phone:', updateError);
-             }
-        }
-        
-        // If we're here, we couldn't find a guest account to link.
-        // We will create a brand new participant record.
-        const newParticipantHash = phone 
-            ? crypto.createHash('sha256').update(phone).digest('hex')
-            : crypto.createHash('sha256').update(user.id).digest('hex'); // Fallback to user ID for uniqueness
+        // If no participant profile exists for this user, it's their first time interacting
+        // with data-related features after signing up. Create it now.
+        const phoneHash = user.phone 
+            ? crypto.createHash('sha256').update(user.phone).digest('hex') 
+            : crypto.createHash('sha256').update(user.id).digest('hex'); // Fallback for users without phone
 
         const { data: newParticipant, error: createError } = await supabase
             .from('participants')
@@ -79,20 +47,20 @@ export async function getCurrentParticipant() {
                 user_id: user.id,
                 display_name: user.user_metadata.full_name || user.email,
                 avatar_url: user.user_metadata.avatar_url,
-                phone_hash: newParticipantHash
+                phone_hash: phoneHash,
             })
             .select('id, display_name')
             .single();
 
         if (createError) {
-            console.error("Failed to create participant for new user:", createError);
-            return null; // Fail safely
+            console.error("CRITICAL: Failed to create participant for authenticated user:", createError);
+            return null; // The user is logged in but cannot be represented in the app.
         }
         
         return newParticipant;
     }
 
-    // Priority 2: Participant from cookie (Group Members)
+    // Priority 2: Guest user identified by a cookie
     const participantId = cookieStore.get('participant_id')?.value;
     if (participantId) {
         const { data: participant } = await supabase
@@ -103,7 +71,7 @@ export async function getCurrentParticipant() {
         if (participant) return participant;
     }
     
-    // No user or participant found
+    // No user or participant could be identified.
     return null;
 }
 
