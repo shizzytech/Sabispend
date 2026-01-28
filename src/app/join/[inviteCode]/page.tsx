@@ -31,7 +31,8 @@ export default async function JoinPage({ params }: { params: { inviteCode: strin
       id: groupData.id,
       name: groupData.name,
       creatorName: creatorData?.display_name || 'A user',
-      memberCount: memberCount || 0
+      memberCount: memberCount || 0,
+      inviteCode: params.inviteCode.toUpperCase(),
   }
 
   return (

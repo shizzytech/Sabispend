@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertCircle, Loader2, Lock, Check } from 'lucide-react';
+import { AlertCircle, Loader2, Lock, Check, Share2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { joinGroup } from '@/app/actions';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/card';
@@ -16,10 +16,11 @@ type GroupInfo = {
     name: string;
     creatorName: string;
     memberCount: number;
+    inviteCode: string;
 }
 
 export function JoinGroupForm({ group }: { group: GroupInfo }) {
-  const [step, setStep] = useState<'landing' | 'confirm' | 'form'>('landing');
+  const [step, setStep] = useState<'landing' | 'confirm' | 'form' | 'success'>('landing');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -46,13 +47,18 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
       setLoading(false);
       setError(result.error);
     } else {
-      toast({
-        title: "You're in!",
-        description: `You have successfully joined the group "${group.name}".`,
-      });
-      router.push(`/groups/${group.id}`);
-      router.refresh();
+        setLoading(false);
+        setStep('success');
     }
+  };
+
+  const handleShare = () => {
+    const inviteLink = `${window.location.origin}/join/${group.inviteCode}`;
+    navigator.clipboard.writeText(inviteLink);
+    toast({
+      title: "Invite Link Copied",
+      description: "The invite link has been copied to your clipboard.",
+    });
   };
 
   if (loading) {
@@ -123,6 +129,40 @@ export function JoinGroupForm({ group }: { group: GroupInfo }) {
 
             <Button onClick={() => setStep('form')} className="w-full" size="lg">Join group</Button>
         </div>
+    );
+  }
+
+  if (step === 'success') {
+    return (
+      <div className="w-full max-w-md space-y-6 text-center animate-in fade-in">
+        <h1 className="text-4xl font-headline text-foreground">
+          You’re in 🎉
+        </h1>
+        <p className="text-lg text-muted-foreground">
+          Welcome to {group.name}
+        </p>
+
+        <Card className="text-left">
+            <CardContent className="pt-6">
+                <p className="font-medium mb-3">You can now:</p>
+                <ul className="space-y-2 text-muted-foreground">
+                    <li className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" /> View balances</li>
+                    <li className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" /> Confirm payments</li>
+                    <li className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" /> Upload proof of payment</li>
+                </ul>
+            </CardContent>
+        </Card>
+        
+        <div className="flex flex-col space-y-2 !mt-8">
+            <Button onClick={() => router.push(`/groups/${group.id}`)} size="lg">
+                View group
+            </Button>
+            <Button onClick={handleShare} variant="outline">
+                <Share2 className="mr-2 h-4 w-4" />
+                Share invite link
+            </Button>
+        </div>
+      </div>
     );
   }
 
