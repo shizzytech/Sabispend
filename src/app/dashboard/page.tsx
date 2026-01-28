@@ -128,7 +128,7 @@ export default async function Dashboard() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Nobody owes you right now. All clear!</p>
+                  <p className="text-sm text-muted-foreground">Nobody owes you right now. All clear.</p>
                 )}
               </CardContent>
             </Card>
@@ -149,7 +149,7 @@ export default async function Dashboard() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-sm text-muted-foreground">You have no pending shares. All clear!</p>
+                  <p className="text-sm text-muted-foreground">You have no pending shares. All clear.</p>
                 )}
               </CardContent>
                {debts.youOwe.length > 0 && (
@@ -203,7 +203,7 @@ export default async function Dashboard() {
               </div>
             ) : (
               <div className="text-center py-10 border-2 border-dashed rounded-lg">
-                <h3 className="text-lg font-semibold">No groups yet!</h3>
+                <h3 className="text-lg font-semibold">No groups yet.</h3>
                 <p className="text-muted-foreground mb-4">Create a group to start sharing costs with friends.</p>
                 <Button asChild>
                   <Link href="/groups/create">

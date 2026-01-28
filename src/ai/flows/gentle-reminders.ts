@@ -48,9 +48,10 @@ const prompt = ai.definePrompt({
   - Clarity over cleverness: The message must be easy to understand.
   - Gentle, not forceful: We remind, we don’t chase.
   - No Shame: Never use words like "debt," "owe," "failed," or "overdue." Instead, use "pending contribution," "pending share," or "not yet recorded."
+  - Writing Style: Use short, simple sentences. Punctuation should be calm (full stops, not exclamation marks, except for a friendly closing).
   - Start with a simple greeting (e.g., "Hi {{recipientName}},").
   - Keep it concise for SMS/WhatsApp.
-  - End with a calm closing. For 'very-gentle', something like "No wahala at all! 💛". For other tones, a simple "Thanks!" or "Cheers," is fine.
+  - End with a calm closing. For 'very-gentle', something like "No wahala at all 💛". For other tones, a simple "Thanks." or "Cheers," is fine.
   `,
 });
 

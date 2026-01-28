@@ -108,8 +108,8 @@ export default function MyDebtsPage() {
             ) : (
               <div className="text-center py-20 border-2 border-dashed rounded-lg">
                 <FileText className="mx-auto h-12 w-12 text-muted-foreground" />
-                <h3 className="mt-4 text-lg font-semibold">All clear!</h3>
-                <p className="text-muted-foreground mt-2">You have no pending shares. All clear!</p>
+                <h3 className="mt-4 text-lg font-semibold">All clear.</h3>
+                <p className="text-muted-foreground mt-2">You have no pending shares. All clear.</p>
                  <Button asChild className="mt-4">
                   <Link href="/dashboard">
                     Go to Dashboard

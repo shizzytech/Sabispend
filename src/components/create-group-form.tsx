@@ -63,7 +63,7 @@ export function CreateGroupForm() {
     const mockGroupId = 'group-3'; 
     
     toast({
-      title: "Step 1 Complete!",
+      title: "Step 1 Complete",
       description: `The group "${values.name}" has been created. Now add your members.`,
     });
     router.push(`/groups/${mockGroupId}/add-members`);

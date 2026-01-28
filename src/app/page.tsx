@@ -7,7 +7,7 @@ export default function WelcomePage() {
       <main className="flex flex-1 flex-col items-center justify-center space-y-6 text-center">
         <h1 className="text-6xl font-headline text-foreground">SabiSpend</h1>
         <p className="text-xl text-muted-foreground">
-          Track shared expenses together — without stress.
+          Track shared expenses together. Without stress.
         </p>
         <div className="flex flex-col space-y-4 w-full max-w-xs pt-8">
           <Button asChild size="lg">
