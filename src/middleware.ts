@@ -1,11 +1,26 @@
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { createServerClient } from '@supabase/ssr';
 
 export async function middleware(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+
+  // 1️⃣ Always skip the callback itself
+  if (pathname.startsWith('/auth/callback')) {
+    return NextResponse.next();
+  }
+
+  // 2️⃣ Skip middleware if Supabase JUST set auth cookies
+  // This prevents double PKCE consumption
+  const hasNewAuthCookies =
+    request.cookies.has('sb-access-token') ||
+    request.cookies.has('sb-refresh-token');
+
+  if (hasNewAuthCookies && pathname === '/dashboard') {
+    return NextResponse.next();
+  }
+
   let response = NextResponse.next({
-    request: {
-      headers: request.headers,
-    },
+    request: { headers: request.headers },
   });
 
   const supabase = createServerClient(
@@ -13,54 +28,40 @@ export async function middleware(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-        get(name: string) {
+        get(name) {
           return request.cookies.get(name)?.value;
         },
-        set(name: string, value: string, options: CookieOptions) {
-          // If the cookie is updated, update the cookies for the request and response
-          request.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value,
-            ...options,
-          });
+        set(name, value, options) {
+          response.cookies.set({ name, value, ...options });
         },
-        remove(name: string, options: CookieOptions) {
-          // If the cookie is removed, update the cookies for the request and response
-          request.cookies.set({
-            name,
-            value: '',
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value: '',
-            ...options,
-          });
+        remove(name, options) {
+          response.cookies.set({ name, value: '', ...options });
         },
       },
     }
   );
 
-  // This will refresh the session if expired and make it available to Server Components
-  await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const publicRoutes = ['/login', '/'];
+
+  if (user && publicRoutes.includes(pathname)) {
+    return NextResponse.redirect(new URL('/dashboard', request.url));
+  }
+
+  const isProtectedRoute =
+    !publicRoutes.includes(pathname) &&
+    !pathname.startsWith('/join/');
+
+  if (!user && isProtectedRoute) {
+    return NextResponse.redirect(new URL('/login', request.url));
+  }
 
   return response;
 }
+
 
 // Ensure the middleware is only called for relevant paths.
 export const config = {
