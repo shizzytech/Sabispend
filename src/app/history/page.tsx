@@ -34,8 +34,8 @@ export default async function HistoryPage() {
                   &larr; Back to Dashboard
                 </Link>
               </Button>
-            <h1 className="font-headline text-3xl md:text-4xl">Transaction History</h1>
-            <p className="text-muted-foreground">A complete log of all group activities.</p>
+            <h1 className="font-headline text-3xl md:text-4xl">Full History</h1>
+            <p className="text-muted-foreground">A complete history of your expenses across all groups.</p>
           </div>
 
           {relevantExpenses.length > 0 ? (
@@ -85,7 +85,7 @@ export default async function HistoryPage() {
             <div className="text-center py-20 border-2 border-dashed rounded-lg">
               <List className="mx-auto h-12 w-12 text-muted-foreground" />
               <h3 className="mt-4 text-lg font-semibold">No History Yet</h3>
-              <p className="text-muted-foreground mt-2">Create a group and add expenses to see your history.</p>
+              <p className="text-muted-foreground mt-2">When you're in a group with expenses, you'll see the history here.</p>
                <Button asChild className="mt-4">
                   <Link href="/dashboard">
                     Go to Dashboard

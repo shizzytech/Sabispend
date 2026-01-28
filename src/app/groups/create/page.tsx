@@ -16,7 +16,7 @@ export default async function CreateGroupPage() {
       <Header />
       <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col gap-4 bg-background p-4 md:gap-8 md:p-10">
         <div className="mx-auto w-full max-w-4xl">
-            <h1 className="font-headline text-3xl md:text-4xl mb-6">Start a New Group</h1>
+            <h1 className="font-headline text-3xl md:text-4xl mb-6">Create a New Group</h1>
             <CreateGroupForm />
         </div>
       </main>

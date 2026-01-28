@@ -46,14 +46,14 @@ export default function SettingsPage() {
                 </Link>
               </Button>
             <h1 className="font-headline text-3xl md:text-4xl">Settings</h1>
-            <p className="text-muted-foreground">Manage your account and preferences.</p>
+            <p className="text-muted-foreground">Manage your account and app preferences.</p>
           </div>
 
           <div className="space-y-8">
             <Card>
               <CardHeader>
-                <CardTitle>Profile</CardTitle>
-                <CardDescription>Update your personal information.</CardDescription>
+                <CardTitle>Your Profile</CardTitle>
+                <CardDescription>You can update your name here.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="space-y-2">
@@ -63,7 +63,7 @@ export default function SettingsPage() {
                 <div className="space-y-2">
                   <Label htmlFor="email">Email</Label>
                   <Input id="email" value={currentUser.email} disabled />
-                  <p className="text-xs text-muted-foreground">Email cannot be changed.</p>
+                  <p className="text-xs text-muted-foreground">Your email address can't be changed.</p>
                 </div>
                 <Button onClick={handleSaveChanges}>Save Changes</Button>
               </CardContent>
@@ -71,15 +71,15 @@ export default function SettingsPage() {
             
             <Card>
               <CardHeader>
-                <CardTitle>Notifications</CardTitle>
-                <CardDescription>Control how you receive notifications from SabiSpend.</CardDescription>
+                <CardTitle>Your Notifications</CardTitle>
+                <CardDescription>Choose how you get notifications from SabiSpend.</CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="flex items-center justify-between">
                   <Label htmlFor="in-app-notifications" className="flex flex-col space-y-1">
-                    <span>In-App Notifications</span>
+                    <span>In-app alerts</span>
                     <span className="font-normal leading-snug text-muted-foreground">
-                      Receive alerts inside the app.
+                      For alerts inside the app.
                     </span>
                   </Label>
                   <Switch id="in-app-notifications" defaultChecked />
@@ -89,8 +89,8 @@ export default function SettingsPage() {
 
             <Card>
                 <CardHeader>
-                    <CardTitle>Group Management</CardTitle>
-                    <CardDescription>Leave groups you are no longer a part of.</CardDescription>
+                    <CardTitle>Your Groups</CardTitle>
+                    <CardDescription>Leave groups you're no longer part of.</CardDescription>
                 </CardHeader>
                 <CardContent>
                     <ul className='space-y-2'>
@@ -106,15 +106,15 @@ export default function SettingsPage() {
                                     </AlertDialogTrigger>
                                     <AlertDialogContent>
                                         <AlertDialogHeader>
-                                        <AlertDialogTitle>Are you sure you want to leave "{group.name}"?</AlertDialogTitle>
+                                        <AlertDialogTitle>Are you sure you want to leave the "{group.name}" group?</AlertDialogTitle>
                                         <AlertDialogDescription>
-                                            This action cannot be undone. You will be removed from the group and will lose access to its expense history. Your existing debts within the group will remain.
+                                            This can't be undone. You will be removed from the group and its history, but any pending shares will remain.
                                         </AlertDialogDescription>
                                         </AlertDialogHeader>
                                         <AlertDialogFooter>
                                         <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                        <AlertDialogAction onClick={() => toast({title: `You have left "${group.name}"`})}>
-                                            Confirm
+                                        <AlertDialogAction onClick={() => toast({title: `You have left the "${group.name}" group.`})}>
+                                            Yes, Leave Group
                                         </AlertDialogAction>
                                         </AlertDialogFooter>
                                     </AlertDialogContent>
@@ -158,14 +158,13 @@ export default function SettingsPage() {
                     <AlertDialogHeader>
                       <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
                       <AlertDialogDescription>
-                        This action cannot be undone. This will permanently delete your
-                        account and remove your data from our servers.
+                        This action can't be undone. It will permanently delete your account and all your data.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>Cancel</AlertDialogCancel>
                       <AlertDialogAction onClick={handleDeleteAccount}>
-                        Yes, delete my account
+                        Yes, Delete Account
                       </AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>

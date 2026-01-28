@@ -23,14 +23,14 @@ export default function AddMembersPage({ params }: { params: { groupId: string }
         <div className="mx-auto w-full max-w-2xl">
           <div className="text-center mb-8">
             <p className="text-primary font-medium">Step 2 of 2</p>
-            <h1 className="font-headline text-3xl md:text-4xl">Invite Members to "{group.name}"</h1>
-            <p className="text-muted-foreground mt-2">Members can start adding expenses once they join.</p>
+            <h1 className="font-headline text-3xl md:text-4xl">Add Members to "{group.name}"</h1>
+            <p className="text-muted-foreground mt-2">Once they join, members can add and share expenses.</p>
           </div>
 
           <Card className="mb-6">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2"><UserPlus /> Add via Phone Number</CardTitle>
-              <CardDescription>Enter phone numbers to invite members one by one. They'll get an SMS.</CardDescription>
+              <CardTitle className="flex items-center gap-2"><UserPlus /> Add with Phone Numbers</CardTitle>
+              <CardDescription>Add members using their phone numbers. They'll get an SMS invite.</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex gap-2">
@@ -53,7 +53,7 @@ export default function AddMembersPage({ params }: { params: { groupId: string }
           <Card>
              <CardHeader>
                 <CardTitle className="flex items-center gap-2"><Share2 /> Share an Invite Link</CardTitle>
-                <CardDescription>Best for WhatsApp group chats. Anyone with the link can join.</CardDescription>
+                <CardDescription>Best for WhatsApp. Anyone with the link can join the group.</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col sm:flex-row items-center justify-between gap-4">
                 <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
@@ -68,7 +68,7 @@ export default function AddMembersPage({ params }: { params: { groupId: string }
           <div className="mt-8 flex justify-end">
              <Button asChild variant="ghost">
                 <Link href={`/groups/${group.id}`}>
-                    Skip and go to group <ArrowRight className="ml-2 h-4 w-4" />
+                    Go to Group <ArrowRight className="ml-2 h-4 w-4" />
                 </Link>
             </Button>
           </div>

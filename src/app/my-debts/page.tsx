@@ -66,8 +66,8 @@ export default function MyDebtsPage() {
                   &larr; Back to Dashboard
                 </Link>
               </Button>
-              <h1 className="font-headline text-3xl md:text-4xl">Your Pending Shares</h1>
-              <p className="text-muted-foreground">A clear view of your pending contributions, with no pressure.</p>
+              <h1 className="font-headline text-3xl md:text-4xl">Your Pending Contributions</h1>
+              <p className="text-muted-foreground">A simple list of your pending shares. No pressure, no wahala.</p>
             </div>
             
             {debts.length > 0 ? (
@@ -81,7 +81,7 @@ export default function MyDebtsPage() {
                           <AvatarFallback>{debt.toInitials}</AvatarFallback>
                         </Avatar>
                         <div>
-                          <p className="text-sm text-muted-foreground">You owe</p>
+                          <p className="text-sm text-muted-foreground">Your share to</p>
                           <p className="font-semibold">{debt.to}</p>
                         </div>
                       </div>
@@ -108,8 +108,8 @@ export default function MyDebtsPage() {
             ) : (
               <div className="text-center py-20 border-2 border-dashed rounded-lg">
                 <FileText className="mx-auto h-12 w-12 text-muted-foreground" />
-                <h3 className="mt-4 text-lg font-semibold">All Clear!</h3>
-                <p className="text-muted-foreground mt-2">You have no outstanding balances.</p>
+                <h3 className="mt-4 text-lg font-semibold">All clear!</h3>
+                <p className="text-muted-foreground mt-2">You have no pending shares. All clear!</p>
                  <Button asChild className="mt-4">
                   <Link href="/dashboard">
                     Go to Dashboard

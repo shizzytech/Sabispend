@@ -57,8 +57,8 @@ export default async function GroupPage({ params }: { params: { groupId: string 
             <div className="lg:col-span-2 space-y-6">
                 <Card>
                     <CardHeader>
-                        <CardTitle>Expenses</CardTitle>
-                        <CardDescription>All expenses recorded in this group.</CardDescription>
+                        <CardTitle>Group Expenses</CardTitle>
+                        <CardDescription>All costs shared in this group.</CardDescription>
                     </CardHeader>
                     <CardContent>
                         {group.expenses.length > 0 ? (
@@ -108,7 +108,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                                       </DialogTrigger>
                                                       <DialogContent>
                                                           <DialogHeader>
-                                                            <DialogTitle>Create Reminder</DialogTitle>
+                                                            <DialogTitle>Send a Gentle Reminder</DialogTitle>
                                                           </DialogHeader>
                                                           <GentleReminderForm recipient={member} expense={expense} groupName={group.name} />
                                                       </DialogContent>
@@ -126,12 +126,12 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                            </div>
                         ) : (
                             <div className="text-center py-10 border-2 border-dashed rounded-lg">
-                                <h3 className="text-lg font-semibold">No expenses yet</h3>
-                                <p className="text-muted-foreground mb-4">Add an expense to get started.</p>
+                                <h3 className="text-lg font-semibold">No expenses here yet</h3>
+                                <p className="text-muted-foreground mb-4">Add the first expense to get things started.</p>
                                 <Button asChild>
                                     <Link href={`/groups/${group.id}/add-expense`}>
                                         <PlusCircle className="mr-2 h-4 w-4" />
-                                        Add First Expense
+                                        Add an Expense
                                     </Link>
                                 </Button>
                             </div>
@@ -143,8 +143,8 @@ export default async function GroupPage({ params }: { params: { groupId: string 
             <div className="space-y-6">
                  <Card>
                     <CardHeader>
-                        <CardTitle>Group Balances</CardTitle>
-                        <CardDescription>An overview of everyone's balance.</CardDescription>
+                        <CardTitle>Group Summary</CardTitle>
+                        <CardDescription>A clear summary of everyone's balance.</CardDescription>
                     </CardHeader>
                     <CardContent>
                        <ul className="space-y-3">
@@ -158,7 +158,7 @@ export default async function GroupPage({ params }: { params: { groupId: string 
                                 <span>{member.name}</span>
                                </div>
                                 <span className={`font-medium ${member.balance > 0 ? 'text-primary' : member.balance < 0 ? 'text-amber-600' : 'text-muted-foreground'}`}>
-                                    {member.balance > 0 ? `Is owed ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Owes ₦${Math.abs(member.balance).toLocaleString()}` : 'Settled up'}
+                                    {member.balance > 0 ? `Is owed ₦${member.balance.toLocaleString()}` : member.balance < 0 ? `Owes ₦${Math.abs(member.balance).toLocaleString()}` : 'All clear'}
                                 </span>
                             </li>
                         ))}

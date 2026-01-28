@@ -77,8 +77,8 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
 
   const handleSend = (channel: 'WhatsApp' | 'SabiSpend') => {
      toast({
-        title: 'Reminder Sent!',
-        description: `Your reminder has been sent to ${recipient.name} via ${channel}.`,
+        title: 'Reminder Sent',
+        description: `Your reminder was sent to ${recipient.name} via ${channel}.`,
       });
   }
 
@@ -86,9 +86,9 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Create a Reminder</CardTitle>
+          <CardTitle>Send a Gentle Reminder</CardTitle>
           <CardDescription>
-            Our AI helps write a clear, respectful reminder about the pending share.
+            Our AI helps you write a clear, respectful reminder.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -105,7 +105,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                 name="tone"
                 render={({ field }) => (
                   <FormItem className="space-y-3">
-                    <FormLabel>Choose a Tone</FormLabel>
+                    <FormLabel>Choose a message tone</FormLabel>
                     <FormControl>
                       <RadioGroup
                         onValueChange={field.onChange}
@@ -139,7 +139,7 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
                       </RadioGroup>
                     </FormControl>
                      <FormDescription>
-                      The AI will generate a message based on your selection.
+                      The AI will write a message with the tone you choose.
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -164,8 +164,8 @@ export default function GentleReminderForm({ recipient, expense, groupName }: Ge
       {generatedMessage && (
         <Card className="animate-in fade-in">
           <CardHeader>
-            <CardTitle>Generated Message Preview</CardTitle>
-            <CardDescription>You can copy this message or send it directly.</CardDescription>
+            <CardTitle>Preview Message</CardTitle>
+            <CardDescription>You can edit, copy, or send this message directly.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="p-4 bg-background rounded-lg border whitespace-pre-wrap font-body">

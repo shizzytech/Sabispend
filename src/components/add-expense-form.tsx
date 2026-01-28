@@ -122,8 +122,8 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
     // This is a mock submission.
     setTimeout(() => {
         toast({
-            title: "Expense Added!",
-            description: `${values.description || 'The expense'} of ₦${values.amount.toLocaleString()} has been recorded.`,
+            title: "Expense Added",
+            description: `${values.description || 'The expense'} of ₦${values.amount.toLocaleString()} has been added.`,
         });
         router.push(`/groups/${group.id}`);
         setIsLoading(false);
@@ -166,7 +166,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
                   <Select onValueChange={field.onChange} defaultValue={field.value}>
                     <FormControl>
                       <SelectTrigger>
-                        <SelectValue placeholder="Select who paid for the expense" />
+                        <SelectValue placeholder="Select who paid" />
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
@@ -185,12 +185,12 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
                 name="description"
                 render={({ field }) => (
                     <FormItem>
-                    <FormLabel>Optional Note</FormLabel>
+                    <FormLabel>Add a note (optional)</FormLabel>
                     <FormControl>
                         <Input placeholder="e.g. 'Ibadan trip fuel'" {...field} />
                     </FormControl>
                     <FormDescription>
-                        A short description of the expense.
+                        Give the expense a short name.
                     </FormDescription>
                     <FormMessage />
                     </FormItem>
@@ -225,7 +225,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
               name="splitType"
               render={({ field }) => (
                 <FormItem className="space-y-3">
-                  <FormLabel>Split Type</FormLabel>
+                  <FormLabel>How to split this expense?</FormLabel>
                   <FormControl>
                     <RadioGroup
                       onValueChange={field.onChange}
@@ -237,7 +237,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
                           <RadioGroupItem value="equal" />
                         </FormControl>
                         <FormLabel className="font-normal">
-                         Split Equally
+                         Split equally among everyone
                         </FormLabel>
                       </FormItem>
                       <FormItem className="flex items-center space-x-3 space-y-0">
@@ -245,7 +245,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
                           <RadioGroupItem value="custom" />
                         </FormControl>
                         <FormLabel className="font-normal">
-                          Split by Custom Amounts
+                          Enter custom amounts for each person
                         </FormLabel>
                       </FormItem>
                     </RadioGroup>
@@ -258,9 +258,9 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
             {splitType === 'custom' && (
                 <Card className="bg-muted/30">
                     <CardHeader>
-                        <CardTitle className="text-lg">Custom Amounts</CardTitle>
+                        <CardTitle className="text-lg">Custom Split</CardTitle>
                         <CardDescription>
-                            Enter each member's share. The total must equal the expense amount.
+                            Enter each person's share. The total must match the expense amount.
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
@@ -300,7 +300,7 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
 
             <Button type="submit" disabled={isLoading} className="w-full">
               {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              Save Expense
+              Continue
             </Button>
           </form>
         </Form>
@@ -310,14 +310,14 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
     <Dialog open={showPreview} onOpenChange={setShowPreview}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Confirm Split</DialogTitle>
+          <DialogTitle>Confirm Split Details</DialogTitle>
           <DialogDescription>
-              Review the split details below. The expense will be added once you confirm.
+              Please check the details below. Once you confirm, the expense will be added.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-4">
             <div className="text-center">
-                <p className="text-sm text-muted-foreground">Total Amount</p>
+                <p className="text-sm text-muted-foreground">Total Expense Amount</p>
                 <p className="font-bold text-3xl">₦{amount.toLocaleString()}</p>
             </div>
             <ul className="space-y-2 max-h-60 overflow-y-auto">
@@ -331,11 +331,11 @@ export function AddExpenseForm({ group }: AddExpenseFormProps) {
         </div>
         <DialogFooter className="sm:justify-between gap-2">
             <DialogClose asChild>
-                <Button variant="outline">Edit</Button>
+                <Button variant="outline">Go Back & Edit</Button>
             </DialogClose>
             <Button onClick={handleConfirmSplit} disabled={isLoading}>
                 {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Confirm Split
+                Confirm & Add Expense
             </Button>
         </DialogFooter>
       </DialogContent>

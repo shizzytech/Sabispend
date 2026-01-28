@@ -49,12 +49,12 @@ export default function AuthForm() {
     <div className="w-full max-w-sm space-y-6">
       <div className="text-center">
         <h1 className="text-3xl font-headline text-foreground">
-          {otpSent ? 'Enter OTP' : 'Welcome to SabiSpend'}
+          {otpSent ? 'Enter your code' : 'Welcome!'}
         </h1>
         <p className="text-muted-foreground mt-2">
           {otpSent
-            ? `We've sent a code to ${phoneNumber}`
-            : 'Enter your phone number to get started.'}
+            ? `We sent a code to ${phoneNumber}.`
+            : 'Enter your phone number to sign in or get started.'}
         </p>
       </div>
 
@@ -81,7 +81,7 @@ export default function AuthForm() {
           </div>
           <Button onClick={handleSendOtp} disabled={loading} className="w-full">
             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {loading ? 'Sending...' : 'Send OTP'}
+            {loading ? 'Sending...' : 'Send Code'}
           </Button>
         </div>
       ) : (
@@ -103,7 +103,7 @@ export default function AuthForm() {
             {loading ? 'Verifying...' : 'Continue'}
           </Button>
             <p className="text-center text-sm text-muted-foreground">
-                Didn't receive a code?{' '}
+                Didn't get a code?{' '}
                 <button onClick={handleSendOtp} disabled={loading} className="font-medium text-primary hover:underline disabled:text-muted-foreground disabled:no-underline">
                     Resend
                 </button>
@@ -121,7 +121,7 @@ export default function AuthForm() {
       </div>
       
       <Button variant="outline" className="w-full" asChild>
-        <Link href="/dashboard">Continue without signup</Link>
+        <Link href="/dashboard">Use a demo account</Link>
       </Button>
       
     </div>

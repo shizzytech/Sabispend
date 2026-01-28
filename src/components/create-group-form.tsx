@@ -74,7 +74,7 @@ export function CreateGroupForm() {
       <CardHeader>
         <CardTitle>Create a New Group</CardTitle>
         <CardDescription>
-          Set up a group to start tracking shared expenses.
+          Set up a group to share costs and keep things clear.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -93,7 +93,7 @@ export function CreateGroupForm() {
                     />
                   </FormControl>
                   <FormDescription>
-                    This is your group's public display name.
+                    This is the name everyone in the group will see.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -121,7 +121,7 @@ export function CreateGroupForm() {
                     </SelectContent>
                   </Select>
                    <FormDescription>
-                    What kind of group is this?
+                    This helps organize your groups.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -133,7 +133,7 @@ export function CreateGroupForm() {
               name="iconUrl"
               render={({ field }) => (
                 <FormItem className="space-y-3">
-                  <FormLabel>Select a Group Icon (Optional)</FormLabel>
+                  <FormLabel>Choose a Group Icon (Optional)</FormLabel>
                   <FormControl>
                     <RadioGroup
                       onValueChange={field.onChange}
@@ -146,14 +146,14 @@ export function CreateGroupForm() {
                           className="flex items-center justify-center"
                         >
                           <FormControl>
-                            <div>
+                            <div id={icon.id}>
                               <RadioGroupItem
                                 value={icon.imageUrl}
-                                id={icon.id}
+                                id={`r-${icon.id}`}
                                 className="sr-only"
                               />
                               <Label
-                                htmlFor={icon.id}
+                                htmlFor={`r-${icon.id}`}
                                 className="cursor-pointer"
                               >
                                 <Image

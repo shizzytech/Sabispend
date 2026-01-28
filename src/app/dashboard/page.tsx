@@ -69,14 +69,14 @@ export default async function Dashboard() {
             <h1 className="font-headline text-3xl md:text-4xl">
               Hello, {currentUser.name.split(' ')[0] || 'Friend'}!
             </h1>
-            <p className="text-muted-foreground">Here’s your financial summary.</p>
+            <p className="text-muted-foreground">Here’s a clear summary of your money.</p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3 mb-8">
             <Card className="bg-primary/10 border-primary/20">
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
-                  <span>You are owed</span>
+                  <span>Owed to You</span>
                   <ArrowUpRight className="h-5 w-5 text-primary" />
                 </CardTitle>
               </CardHeader>
@@ -89,7 +89,7 @@ export default async function Dashboard() {
             <Card className="bg-amber-500/10 border-amber-500/20">
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
-                  <span>You owe</span>
+                  <span>Your Pending Shares</span>
                   <ArrowDownLeft className="h-5 w-5 text-amber-600" />
                 </CardTitle>
               </CardHeader>
@@ -114,8 +114,8 @@ export default async function Dashboard() {
           <div className="grid gap-8 md:grid-cols-2">
             <Card>
               <CardHeader>
-                <CardTitle>Owed to You</CardTitle>
-                <CardDescription>A quick look at money owed to you.</CardDescription>
+                <CardTitle>Money Owed to You</CardTitle>
+                <CardDescription>A quick look at money others owe you.</CardDescription>
               </CardHeader>
               <CardContent>
                 {debts.youAreOwed.length > 0 ? (
@@ -128,14 +128,14 @@ export default async function Dashboard() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-sm text-muted-foreground">You have no outstanding payments from others.</p>
+                  <p className="text-sm text-muted-foreground">Nobody owes you right now. All clear!</p>
                 )}
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader>
-                <CardTitle>Your Pending Shares</CardTitle>
+                <CardTitle>Your Pending Contributions</CardTitle>
                 <CardDescription>A gentle reminder of your shares to be paid.</CardDescription>
               </CardHeader>
               <CardContent>
@@ -143,20 +143,20 @@ export default async function Dashboard() {
                   <ul className="space-y-3">
                     {debts.youOwe.slice(0, 3).map((debt, i) => (
                       <li key={i} className="flex justify-between items-center text-sm p-2 rounded-md bg-background">
-                        <span>You owe <strong>{debt.to}</strong> for "{debt.for}"</span>
+                        <span>Your share to <strong>{debt.to}</strong> for "{debt.for}"</span>
                         <span className="font-bold">₦{debt.amount.toLocaleString()}</span>
                       </li>
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-sm text-muted-foreground">You've paid all your shares. Nicely done!</p>
+                  <p className="text-sm text-muted-foreground">You don't owe anyone. All clear!</p>
                 )}
               </CardContent>
                {debts.youOwe.length > 0 && (
                 <CardFooter>
                   <Button asChild variant="secondary" className="w-full">
                     <Link href="/my-debts">
-                      Manage Your Shares <ArrowRight className="ml-2 h-4 w-4" />
+                      See All Your Shares <ArrowRight className="ml-2 h-4 w-4" />
                     </Link>
                   </Button>
                 </CardFooter>
@@ -203,12 +203,12 @@ export default async function Dashboard() {
               </div>
             ) : (
               <div className="text-center py-10 border-2 border-dashed rounded-lg">
-                <h3 className="text-lg font-semibold">No groups yet</h3>
-                <p className="text-muted-foreground mb-4">Create a group to start splitting bills with friends.</p>
+                <h3 className="text-lg font-semibold">No groups yet!</h3>
+                <p className="text-muted-foreground mb-4">Create a group to start sharing costs with friends.</p>
                 <Button asChild>
                   <Link href="/groups/create">
                     <PlusCircle className="mr-2 h-4 w-4" />
-                    Create Your First Group
+                    Create a Group
                   </Link>
                 </Button>
               </div>

@@ -64,8 +64,8 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
       setIsLoading(false);
       onOpenChange(false);
       toast({
-        title: 'Proof Submitted!',
-        description: `Your payment proof for '${debt.for}' has been submitted for verification.`,
+        title: 'Proof Submitted',
+        description: `Your payment proof for '${debt.for}' has been sent to the group.`,
       });
     }, 1500);
   };
@@ -95,14 +95,14 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Upload Proof of Payment</DialogTitle>
+          <DialogTitle>Upload Payment Proof</DialogTitle>
           <DialogDescription>
-            Upload a screenshot or photo to confirm you've paid ₦{debt.amount.toLocaleString()} to {debt.to} for "{debt.for}".
+            Upload proof that you paid your share of ₦{debt.amount.toLocaleString()} to {debt.to} for "{debt.for}".
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-4">
           <div className="grid w-full items-center gap-1.5">
-            <Label htmlFor="picture">Payment Screenshot</Label>
+            <Label htmlFor="picture">Payment Proof Screenshot</Label>
             <div className="flex items-center justify-center w-full">
               <label
                 htmlFor="dropzone-file"
@@ -114,9 +114,9 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
                   <div className="flex flex-col items-center justify-center text-center">
                     <UploadCloud className="w-8 h-8 mb-2 text-muted-foreground" />
                     <p className="mb-1 text-sm text-muted-foreground">
-                      <span className="font-semibold">Click to upload</span> or drag and drop
+                      <span className="font-semibold">Click to upload file</span>
                     </p>
-                    <p className="text-xs text-muted-foreground">PNG, JPG, or GIF</p>
+                    <p className="text-xs text-muted-foreground">PNG, JPG, GIF (e.g. a screenshot)</p>
                   </div>
                 )}
                 <Input id="dropzone-file" type="file" className="hidden" onChange={handleFileChange} accept="image/png, image/jpeg, image/gif" />
@@ -124,10 +124,10 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
             </div>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="note">Optional Note</Label>
+            <Label htmlFor="note">Add a note (optional)</Label>
             <Textarea
               id="note"
-              placeholder="e.g., 'Paid via Kuda transfer'"
+              placeholder="e.g., 'Sent from my Kuda'"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
@@ -141,7 +141,7 @@ export function UploadProofDialog({ debt, open, onOpenChange }: UploadProofDialo
           </DialogClose>
           <Button onClick={handleSubmit} disabled={isLoading || !file}>
             {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Submit for Verification
+            Submit Proof
           </Button>
         </DialogFooter>
       </DialogContent>
