@@ -54,7 +54,7 @@ export async function createGroup(values: CreateGroupValues) {
     }
 
     // 3. Create the permanent community/group invite
-    const groupInviteToken = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const groupInviteToken = Math.random().toString(36).substring(2, 8);
     const { error: inviteError } = await supabase
         .from('invites')
         .insert({
@@ -515,7 +515,7 @@ export async function regenerateCommunityInvite(formData: FormData) {
       console.error("Error revoking old community invite:", revokeError);
     }
     
-    const newInviteToken = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const newInviteToken = Math.random().toString(36).substring(2, 8);
     const { error } = await supabase
         .from('invites')
         .insert({
