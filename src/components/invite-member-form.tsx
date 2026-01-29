@@ -19,6 +19,7 @@ import { useToast } from '@/hooks/use-toast';
 import { inviteMember } from '@/app/actions';
 import { Loader2 } from 'lucide-react';
 import { Label } from '@/components/ui/label';
+import { useRouter } from 'next/navigation';
 
 const formSchema = z.object({
   name: z.string().min(1, 'Please enter a name.'),
@@ -29,6 +30,7 @@ const formSchema = z.object({
 
 export function InviteMemberForm({ groupId }: { groupId: string }) {
   const { toast } = useToast();
+  const router = useRouter();
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   const form = useForm<z.infer<typeof formSchema>>({
@@ -67,6 +69,7 @@ export function InviteMemberForm({ groupId }: { groupId: string }) {
         description: `An invite has been generated for ${values.name}.`,
       });
       form.reset(); // Reset form on success
+      router.refresh();
     }
   }
 
