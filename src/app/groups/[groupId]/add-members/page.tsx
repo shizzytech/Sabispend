@@ -56,7 +56,7 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
 
   const { data: pendingInvitesData } = await supabase
     .from('invites')
-    .select('token, role, status, users(id, display_name, avatar_url)')
+    .select('token, role, status, users:target_user_id(id, display_name, avatar_url)')
     .eq('group_id', params.groupId)
     .eq('invite_type', 'direct')
     .in('status', ['active', 'declined']);
