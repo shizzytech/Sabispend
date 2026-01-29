@@ -64,6 +64,7 @@ This table manages all invitation tokens, unifying direct, group, and community 
 | `max_uses` | `integer`| | The maximum number of times this invite can be used. `1` for 'direct' invites. Can be `null` for unlimited. |
 | `used_count` | `integer`| `NOT NULL`, `DEFAULT 0` | The number of times this invite has been successfully used. |
 | `target_user_id` | `uuid` | `REFERENCES users(id)` | **Nullable.** For 'direct' invites, this specifies the intended recipient. |
+| `invited_phone_number` | `text` | | **Nullable.** For 'direct' invites, stores the raw phone number to generate a direct WhatsApp link. |
 | `role` | `text` | `NOT NULL`, `DEFAULT 'member'` | The role assigned to the user upon joining (e.g., 'member', 'owner'). |
 | `status` | `text` | `NOT NULL`, `DEFAULT 'active'`, `CHECK (status IN ('active', 'accepted', 'declined', 'expired', 'revoked'))` | The current status of the invite token. |
 | `expires_at`| `timestamptz`| | **Nullable.** Timestamp when the invite becomes invalid. `null` means it never expires. |

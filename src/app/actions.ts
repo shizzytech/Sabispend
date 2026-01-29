@@ -172,6 +172,7 @@ export async function inviteMember(formData: FormData) {
             invite_type: 'direct',
             max_uses: 1,
             target_user_id: user.id,
+            invited_phone_number: phone,
             role: role,
             status: 'active',
             expires_at: expiresISO,

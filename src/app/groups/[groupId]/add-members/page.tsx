@@ -56,7 +56,7 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
 
   const { data: pendingInvitesData } = await supabase
     .from('invites')
-    .select('token, role, status, users:target_user_id(id, display_name, avatar_url)')
+    .select('token, role, status, invited_phone_number, users:target_user_id(id, display_name, avatar_url)')
     .eq('group_id', params.groupId)
     .eq('invite_type', 'direct')
     .in('status', ['active', 'declined']);
@@ -71,12 +71,13 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
     status: i.status,
     role: i.role,
     invite_token: i.token,
+    phone_number: i.invited_phone_number,
     ...(i.users || {})
   })) || [];
   
   const allDisplayMembers = [...joinedMembers, ...pendingMembers];
 
-  const constructWhatsappLink = (token: string | null) => {
+  const constructWhatsappLink = (token: string | null, phone: string | null) => {
     if (!token) return '';
     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002';
     const joinUrl = `${baseUrl}/i/${token}`;
@@ -89,7 +90,12 @@ This group tracks shared expenses so nobody forgets who owes who.
 👉 Join group: ${joinUrl}
 
 You can accept or decline. No signup needed.`;
-    return `https://wa.me/?text=${encodeURIComponent(message)}`;
+    
+    // Clean the phone number - remove '+', '-', ' ' and other non-digit characters
+    const cleanedPhone = phone ? phone.replace(/\D/g, '') : '';
+    const waBase = cleanedPhone ? `https://wa.me/${cleanedPhone}` : 'https://wa.me/';
+
+    return `${waBase}?text=${encodeURIComponent(message)}`;
   }
   
   const communityInviteCode = communityInvite?.token || '';
@@ -150,7 +156,7 @@ Decline if not.`;
                             <>
                                 <Badge variant="outline">Pending</Badge>
                                 <Button variant="outline" size="sm" asChild>
-                                    <Link href={constructWhatsappLink((member as any).invite_token)} target="_blank">
+                                    <Link href={constructWhatsappLink((member as any).invite_token, (member as any).phone_number)} target="_blank">
                                         <Share2 className="mr-2 h-4 w-4"/>
                                         Share
                                     </Link>
