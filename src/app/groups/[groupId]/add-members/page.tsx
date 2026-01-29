@@ -7,12 +7,11 @@ import { Share2, UserPlus, ArrowRight, RefreshCw } from "lucide-react";
 import { notFound } from "next/navigation";
 import { requireAuthUser } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
-import { inviteMember, revokeDirectInvite, regenerateCommunityInvite } from "@/app/actions";
+import { revokeDirectInvite, regenerateCommunityInvite } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { unstable_noStore as noStore } from 'next/cache';
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { InviteMemberForm } from "@/components/invite-member-form";
 
 
 const getInitials = (name: string | null) => {
@@ -123,53 +122,7 @@ Decline if not.`;
               <CardDescription>Generate a unique, single-use invite link for one person. You can set their role and when the link expires.</CardDescription>
             </CardHeader>
             <CardContent>
-              <form action={inviteMember} className="space-y-6">
-                <div className="grid sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                        <Label htmlFor="name">Full Name</Label>
-                        <Input id="name" name="name" placeholder="e.g. Ada" required />
-                    </div>
-                     <div className="space-y-2">
-                        <Label htmlFor="phone">Phone Number</Label>
-                        <Input id="phone" name="phone" type="tel" placeholder="+234 801 234 5678" required />
-                    </div>
-                </div>
-                
-                <div className="space-y-3">
-                    <Label>Role</Label>
-                    <RadioGroup name="role" defaultValue="member" className="flex gap-4">
-                        <div className="flex items-center space-x-2">
-                            <RadioGroupItem value="member" id="role-member" />
-                            <Label htmlFor="role-member" className="font-normal">Member</Label>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                            <RadioGroupItem value="owner" id="role-admin" />
-                            <Label htmlFor="role-admin" className="font-normal">Admin</Label>
-                        </div>
-                    </RadioGroup>
-                </div>
-
-                <div className="space-y-3">
-                    <Label>Link Expiry</Label>
-                    <RadioGroup name="expiry" defaultValue="168" className="flex gap-4">
-                        <div className="flex items-center space-x-2">
-                            <RadioGroupItem value="24" id="expiry-24h" />
-                            <Label htmlFor="expiry-24h" className="font-normal">24 hours</Label>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                            <RadioGroupItem value="168" id="expiry-7d" />
-                            <Label htmlFor="expiry-7d" className="font-normal">7 days</Label>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                            <RadioGroupItem value="never" id="expiry-never" />
-                            <Label htmlFor="expiry-never" className="font-normal">Never</Label>
-                        </div>
-                    </RadioGroup>
-                </div>
-                
-                <Input type="hidden" name="groupId" value={group.id} />
-                <Button type="submit" className="w-full">Generate Invite</Button>
-              </form>
+              <InviteMemberForm groupId={group.id} />
             </CardContent>
           </Card>
           
