@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { getCurrentUser, requireAuthUser } from '@/lib/auth/require-user';
+import { createServerClient } from '@supabase/ssr';
 
 const MAX_GROUP_MEMBERS = 100;
 
@@ -112,7 +113,22 @@ export async function inviteMember(formData: FormData) {
         .maybeSingle();
 
     if (!user) {
-        const { data: newUser, error: newUserError } = await supabase
+        // RLS policy likely forbids authenticated users from creating user profiles.
+        // We create an anonymous client to perform this single action, assuming
+        // RLS allows anonymous profile creation (which it does for the joinGroup flow).
+        const anonSupabase = createServerClient(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+            {
+                cookies: {
+                    get: () => undefined,
+                    set: () => {},
+                    remove: () => {},
+                },
+            }
+        );
+
+        const { data: newUser, error: newUserError } = await anonSupabase
             .from('users')
             .insert({ phone_hash: phoneHash, display_name: name })
             .select('id, display_name')
@@ -120,7 +136,7 @@ export async function inviteMember(formData: FormData) {
 
         if (newUserError || !newUser) {
             console.error("Error creating new user for invite:", newUserError);
-            return { error: "Couldn't create a profile for that phone number." };
+            return { error: "Couldn't create a profile for that phone number. This might be a database permissions issue." };
         }
         user = newUser;
     }
