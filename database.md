@@ -1,3 +1,4 @@
+
 # Ajo Pal Database Schema & System Design (OTP-Free)
 
 This document outlines the database schema and system architecture for the Ajo Pal application, designed for an OTP-free, deep-link-based invitation system.
@@ -59,7 +60,9 @@ This table manages all invitation tokens, unifying direct, group, and community 
 | `id` | `uuid` | `PRIMARY KEY` | The unique identifier for the invite record (token_id). |
 | `token` | `text` | `UNIQUE`, `NOT NULL` | The unique, shareable string used in the invite URL. |
 | `group_id` | `uuid` | `NOT NULL`, `REFERENCES groups(id) ON DELETE CASCADE` | The group this invite is for. |
+| `group_name`| `text` | | **Denormalized.** The name of the group at the time of invite creation. |
 | `invited_by` | `uuid` | `NOT NULL`, `REFERENCES users(id)` | The user who created the invite (inviter_id). |
+| `inviter_name`| `text` | | **Denormalized.** The name of the user who created the invite. |
 | `invite_type`| `text` | `NOT NULL`, `DEFAULT 'direct'`, `CHECK (invite_type IN ('direct', 'group'))` | `direct` for single-use invites to a specific person, `group` for multi-use broadcast links. |
 | `max_uses` | `integer`| | The maximum number of times this invite can be used. `1` for 'direct' invites. Can be `null` for unlimited. |
 | `used_count` | `integer`| `NOT NULL`, `DEFAULT 0` | The number of times this invite has been successfully used. |
@@ -174,3 +177,5 @@ This is the key to the seamless, OTP-free experience.
 
 - **Owner**: A fully authenticated user who has an entry in the `auth.users` table and is linked to a record in our `users` table. They can create groups, manage members, send reminders, and edit expenses.
 - **Member**: A lightweight user identity tied only to a `phone_hash`. Their permissions are limited to actions within the groups they are part of, such as viewing expenses and uploading payment proof.
+
+    

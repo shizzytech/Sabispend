@@ -1,3 +1,4 @@
+
 import { createClient } from '@/lib/supabase/server';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -12,15 +13,11 @@ export default async function UniversalInvitePage({ params }: { params: { token:
   // --- Check for an invite in the invites table ---
   const { data: invite } = await supabase
     .from('invites')
-    .select(`
-        *,
-        groups (id, name),
-        users!invites_invited_by_fkey (display_name)
-    `)
+    .select('*')
     .eq('token', token)
     .maybeSingle();
 
-  if (!invite || !invite.groups) {
+  if (!invite) {
     return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
             <Card className="w-full max-w-sm">
@@ -51,7 +48,7 @@ export default async function UniversalInvitePage({ params }: { params: { token:
                 </CardHeader>
                 <CardContent>
                     <p className="text-muted-foreground">
-                        The invite link for {invite.groups.name} is no longer active.
+                        The invite link for {invite.group_name || 'the group'} is no longer active.
                     </p>
                     <p className="text-sm mt-4">Ask the group admin to resend a new invite.</p>
                 </CardContent>
@@ -83,25 +80,17 @@ export default async function UniversalInvitePage({ params }: { params: { token:
 
   // --- Direct Invite Flow ---
   if (invite.invite_type === 'direct') {
-    const group = invite.groups;
-    const inviter = invite.users;
     return (
         <InviteFlow 
             token={token}
-            groupName={group.name}
-            inviterName={inviter?.display_name || 'A friend'}
+            groupName={invite.group_name || 'a group'}
+            inviterName={invite.inviter_name || 'A friend'}
         />
     );
   }
 
   // --- Group Invite Flow ---
   if (invite.invite_type === 'group') {
-     const { data: ownerData } = await supabase
-      .from('groups')
-      .select('users (display_name)')
-      .eq('id', invite.group_id)
-      .single();
-
     const { count: memberCount } = await supabase
       .from('group_members')
       .select('*', { count: 'exact', head: true })
@@ -109,8 +98,8 @@ export default async function UniversalInvitePage({ params }: { params: { token:
 
     const groupInfo = {
         id: invite.group_id,
-        name: invite.groups.name,
-        creatorName: (ownerData?.users as any)?.display_name || 'A user',
+        name: invite.group_name || 'A group',
+        creatorName: invite.inviter_name || 'A user',
         memberCount: memberCount || 0,
         token: token,
     };
@@ -136,3 +125,5 @@ export default async function UniversalInvitePage({ params }: { params: { token:
     </div>
   );
 }
+
+    

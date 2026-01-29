@@ -1,3 +1,4 @@
+
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
@@ -26,10 +27,10 @@ export async function createGroup(values: CreateGroupValues) {
     const supabase = createClient();
     const authUser = await requireAuthUser();
 
-    // 1. Get creator's canonical user ID from their auth ID
+    // 1. Get creator's canonical user ID and name from their auth ID
     const { data: user, error: userError } = await supabase
         .from('users')
-        .select('id')
+        .select('id, display_name')
         .eq('auth_id', authUser.id)
         .single();
     
@@ -61,6 +62,8 @@ export async function createGroup(values: CreateGroupValues) {
             token: groupInviteToken,
             group_id: newGroup.id,
             invited_by: user.id,
+            group_name: values.name,
+            inviter_name: user.display_name,
             invite_type: 'group',
             role: 'member',
             status: 'active',
@@ -103,6 +106,15 @@ export async function inviteMember(formData: FormData) {
 
     if (!phone || !name || !groupId || !inviter) {
         return { error: 'Missing required information to send invite. Please provide a name and phone number.' };
+    }
+    
+    const { data: group } = await supabase
+        .from('groups')
+        .select('name')
+        .eq('id', groupId)
+        .single();
+    if (!group) {
+        return { error: 'Group not found.' };
     }
 
     const phoneHash = crypto.createHash('sha256').update(phone).digest('hex');
@@ -185,6 +197,8 @@ export async function inviteMember(formData: FormData) {
             token: inviteToken,
             group_id: groupId,
             invited_by: inviter.id,
+            group_name: group.name,
+            inviter_name: inviter.display_name,
             invite_type: 'direct',
             max_uses: 1,
             target_user_id: user.id,
@@ -499,10 +513,9 @@ export async function regenerateCommunityInvite(formData: FormData) {
         return { error: "Could not identify the current user." };
     }
     
-    const { data: group } = await supabase.from('groups').select('owner_id').eq('id', groupId).single();
-    const { data: user } = await supabase.from('users').select('id').eq('auth_id', authUser.id).single();
+    const { data: group } = await supabase.from('groups').select('owner_id, name').eq('id', groupId).single();
 
-    if (!group || !user || group.owner_id !== user.id) {
+    if (!group || !inviter || group.owner_id !== inviter.id) {
         return { error: 'You are not authorized to perform this action.' };
     }
     
@@ -522,6 +535,8 @@ export async function regenerateCommunityInvite(formData: FormData) {
             token: newInviteToken,
             group_id: groupId,
             invited_by: inviter.id,
+            group_name: group.name,
+            inviter_name: inviter.display_name,
             invite_type: 'group',
             role: 'member',
             status: 'active',
@@ -535,3 +550,5 @@ export async function regenerateCommunityInvite(formData: FormData) {
     revalidatePath(`/groups/${groupId}/add-members`);
     return { success: true };
 }
+
+    
