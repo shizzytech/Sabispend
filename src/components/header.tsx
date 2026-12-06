@@ -106,7 +106,7 @@ export default function Header() {
     <header className="sticky top-0 z-40 w-full border-b bg-background/80 backdrop-blur-sm">
       <div className="container flex h-16 items-center space-x-4 sm:justify-between sm:space-x-0">
         <div className="flex gap-6 md:gap-10">
-          <Link href={user ? "/dashboard" : "/"} className="flex items-center space-x-2">
+          <Link href={user ? "/dashboard" : "/dashboard?continue_as_guest=true"} className="flex items-center space-x-2">
             <span className="inline-block font-headline text-2xl font-bold">SabiSpend</span>
           </Link>
         </div>
