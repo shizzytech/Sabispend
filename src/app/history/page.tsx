@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { requireUser } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
+import { getSplitPaidAmount, getSplitStatus, normalizeFundingType } from '@/lib/expenses/calculations';
 
 export default async function HistoryPage() {
   const user = await requireUser();
@@ -83,38 +84,54 @@ export default async function HistoryPage() {
           {relevantExpenses && relevantExpenses.length > 0 ? (
             <div className="space-y-6">
               {relevantExpenses.map(expense => {
-                const userSplit = expense.expense_splits.find(s => s.user_id === currentUserId);
+                const userSplit = expense.expense_splits.find((s: any) => s.user_id === currentUserId);
+                const fundingType = normalizeFundingType(expense.funding_type, expense.paid_by_user_id);
 
                 // Only show transactions relevant to the user
                 if (!userSplit && expense.paid_by_user_id !== currentUserId) {
                     return null;
                 }
 
+                const splitStatus = userSplit ? getSplitStatus(userSplit) : null;
+                const paidAmount = userSplit ? getSplitPaidAmount(userSplit) : 0;
+
                 return (
                   <Card key={expense.id}>
                     <CardHeader>
                       <div className="flex justify-between items-start">
                         <div>
-                          <CardTitle className="text-lg">{expense.description}</CardTitle>
+                          <CardTitle className="text-lg">{expense.title || expense.description}</CardTitle>
                           <CardDescription>
                             In <Link href={`/groups/${expense.groups?.id}`} className="font-medium text-primary hover:underline">{expense.groups?.name}</Link> on {new Date(expense.date).toLocaleDateString()}
                           </CardDescription>
                         </div>
                         <div className="text-right">
                           <p className="font-bold text-lg">₦{expense.amount.toLocaleString()}</p>
-                           <p className="text-sm text-muted-foreground">Paid by {expense.paid_by_user_id === currentUserId ? 'you' : expense.users?.display_name || 'Someone'}</p>
+                           <p className="text-sm text-muted-foreground">
+                             {fundingType === 'group_collection'
+                               ? expense.provider_paid
+                                 ? 'Group Collection · Paid to Provider'
+                                 : 'Group Collection · Awaiting Provider Payment'
+                               : fundingType === 'partial_advance'
+                               ? `Partial Advance (₦${Number(expense.advance_amount || 0).toLocaleString()}) by ${expense.paid_by_user_id === currentUserId ? 'you' : expense.users?.display_name || 'Someone'}`
+                               : `Paid by ${expense.paid_by_user_id === currentUserId ? 'you' : expense.users?.display_name || 'Someone'}`}
+                           </p>
                         </div>
                       </div>
                     </CardHeader>
-                    {userSplit && userSplit.user_id !== expense.paid_by_user_id && (
+                    {userSplit && (fundingType !== 'reimbursement' || userSplit.user_id !== expense.paid_by_user_id) && (
                       <CardContent>
                         <Separator className="my-2"/>
                         <div className="flex items-center justify-between text-sm mt-4">
                            <p>Your share:</p>
                            <div className="flex items-center gap-2">
-                            <span>₦{userSplit.amount.toLocaleString()}</span>
-                             {userSplit.is_paid ? (
+                            <span>₦{Number(userSplit.amount).toLocaleString()}</span>
+                             {splitStatus === 'paid' ? (
                                 <Badge variant="outline" className="text-green-600 border-green-300">Paid</Badge>
+                              ) : splitStatus === 'partially_paid' ? (
+                                <Badge variant="outline" className="border-amber-500/40 text-amber-700">
+                                  Partially Paid (₦{paidAmount.toLocaleString()})
+                                </Badge>
                               ) : (
                                 <Badge variant="secondary">Pending</Badge>
                               )}

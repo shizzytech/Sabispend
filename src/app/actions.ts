@@ -7,6 +7,8 @@ import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { getCurrentUser, requireAuthUser } from '@/lib/auth/require-user';
+import { isGroupAdmin } from '@/lib/auth/group-admin';
+import { getSplitPaidAmount, getSplitRemainingAmount, normalizeFundingType } from '@/lib/expenses/calculations';
 import { createServerClient } from '@supabase/ssr';
 
 const MAX_GROUP_MEMBERS = 100;
@@ -96,6 +98,7 @@ export async function createGroup(values: CreateGroupValues) {
 
 export async function inviteMember(formData: FormData) {
     const supabase = createClient();
+    await requireAuthUser();
     const inviter = await getCurrentUser();
 
     const phone = formData.get('phone') as string;
@@ -106,6 +109,11 @@ export async function inviteMember(formData: FormData) {
 
     if (!phone || !name || !groupId || !inviter) {
         return { error: 'Missing required information to send invite. Please provide a name and phone number.' };
+    }
+
+    const canInvite = await isGroupAdmin(supabase, groupId, inviter.id);
+    if (!canInvite) {
+        return { error: 'You are not authorized to invite members to this group.' };
     }
     
     const { data: group } = await supabase
@@ -410,28 +418,89 @@ export async function declineInvite(token: string) {
 
 
 interface AddExpenseValues {
+  title?: string;
   description: string;
   amount: number;
-  paidBy: string; // user_id
+  paidBy?: string | null; // user_id (required for reimbursement & partial_advance, null for group_collection)
+  paidTo?: string | null; // optional recipient/provider for upfront disbursement
+  advanceAmount?: number; // for partial_advance
   category: string;
   groupId: string;
+  date?: string;
+  fundingType?: 'reimbursement' | 'group_collection' | 'collection' | 'partial_advance';
   splits: { userId: string; amount: number }[];
   isPayWhenYouCan?: boolean;
 }
 
 export async function addExpense(values: AddExpenseValues) {
     const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join a group first.' };
+    }
+
+    const { count: membershipCount } = await supabase
+        .from('group_members')
+        .select('*', { count: 'exact', head: true })
+        .eq('group_id', values.groupId)
+        .eq('user_id', currentUser.id);
+
+    if (!membershipCount) {
+        return { error: 'You are not a member of this group.' };
+    }
+
+    const normalizedType = normalizeFundingType(values.fundingType, values.paidBy);
+    if ((normalizedType === 'reimbursement' || normalizedType === 'partial_advance') && !values.paidBy) {
+        return { error: 'Please select who paid upfront.' };
+    }
+
+    const advanceAmount =
+        normalizedType === 'reimbursement'
+            ? values.amount
+            : normalizedType === 'partial_advance'
+            ? Number(values.advanceAmount || 0)
+            : 0;
+
+    if (normalizedType === 'partial_advance' && (advanceAmount <= 0 || advanceAmount >= values.amount)) {
+        return { error: 'Partial advance must be greater than 0 and less than the total expense amount.' };
+    }
+
+    if (!values.splits || values.splits.length === 0) {
+        return { error: 'Please select at least one participating member.' };
+    }
+
+    const splitTotal = values.splits.reduce((sum, s) => sum + s.amount, 0);
+    if (Math.abs(values.amount - splitTotal) >= 0.01) {
+        return { error: 'Participant shares must add up to the total expense amount.' };
+    }
+
+    const titleText = (values.title || values.description).trim();
+    const descriptionText = values.description.trim() || titleText;
+    const initialStatus =
+        normalizedType === 'reimbursement'
+            ? 'awaiting_reimbursement'
+            : normalizedType === 'partial_advance'
+            ? 'partially_funded'
+            : 'awaiting_contributions';
 
     // 1. Insert the expense
     const { data: newExpense, error: expenseError } = await supabase
         .from('expenses')
         .insert({
             group_id: values.groupId,
-            description: values.description,
+            title: titleText,
+            description: descriptionText,
             amount: values.amount,
-            paid_by_user_id: values.paidBy,
+            paid_by_user_id: normalizedType === 'group_collection' ? null : values.paidBy,
+            created_by: currentUser.id,
             category: values.category,
+            date: values.date || new Date().toISOString().split('T')[0],
             is_pay_when_you_can: values.isPayWhenYouCan || false,
+            funding_type: normalizedType,
+            advance_amount: advanceAmount,
+            status: initialStatus,
+            provider_paid: normalizedType === 'reimbursement',
+            provider_paid_at: normalizedType === 'reimbursement' ? new Date().toISOString() : null,
         })
         .select('id')
         .single();
@@ -441,14 +510,32 @@ export async function addExpense(values: AddExpenseValues) {
         return { error: 'Could not create the expense.' };
     }
 
-    // 2. Prepare and insert expense splits
-    const splitsToInsert = values.splits.map(split => ({
-        expense_id: newExpense.id,
-        user_id: split.userId,
-        amount: split.amount,
-        // The person who paid has their share marked as paid automatically
-        is_paid: split.userId === values.paidBy,
-    }));
+    // 2. Prepare and insert expense splits with initial paid tracking
+    const splitsToInsert = values.splits.map(split => {
+        let initialPaid = 0;
+        if (normalizedType === 'reimbursement' && split.userId === values.paidBy) {
+            initialPaid = split.amount;
+        } else if (normalizedType === 'partial_advance' && split.userId === values.paidBy) {
+            initialPaid = Math.min(split.amount, advanceAmount);
+        }
+
+        const isFullyPaid = initialPaid >= split.amount - 0.01;
+        const splitStatus = isFullyPaid
+            ? 'paid'
+            : initialPaid > 0
+            ? 'partially_paid'
+            : 'pending';
+
+        return {
+            expense_id: newExpense.id,
+            user_id: split.userId,
+            amount: split.amount,
+            amount_paid: initialPaid,
+            status: splitStatus,
+            is_paid: isFullyPaid,
+            paid_at: isFullyPaid ? new Date().toISOString() : null,
+        };
+    });
 
     const { error: splitsError } = await supabase
         .from('expense_splits')
@@ -456,13 +543,306 @@ export async function addExpense(values: AddExpenseValues) {
 
     if (splitsError) {
         console.error("Error creating expense splits:", splitsError);
-        // Rollback expense creation
         await supabase.from('expenses').delete().eq('id', newExpense.id);
         return { error: 'Could not create the expense splits.' };
     }
-    
+
+    // 3. Record initial provider disbursement for upfront payments / partial advances
+    if (advanceAmount > 0 && values.paidBy) {
+        const { error: disbursementError } = await supabase
+            .from('expense_disbursements')
+            .insert({
+                expense_id: newExpense.id,
+                group_id: values.groupId,
+                amount: advanceAmount,
+                paid_by: values.paidBy,
+                paid_to: values.paidTo?.trim() || titleText,
+                payment_date: values.date || new Date().toISOString().split('T')[0],
+                reference: normalizedType === 'partial_advance' ? 'Initial advance paid upfront' : 'Paid upfront',
+                created_by: currentUser.id,
+            });
+        if (disbursementError) {
+            console.error('Note: Could not record initial disbursement:', disbursementError);
+        }
+    }
+
     revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    revalidatePath('/history');
+    revalidatePath('/my-debts');
     return { success: true, expenseId: newExpense.id };
+}
+
+interface RecordMemberPaymentValues {
+    splitId: string;
+    groupId: string;
+    amount: number;
+    paymentDate: string;
+    paymentMethod: string;
+    reference?: string;
+}
+
+export async function recordMemberPayment(values: RecordMemberPaymentValues) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join the group first.' };
+    }
+
+    if (!values.amount || values.amount <= 0) {
+        return { error: 'Payment amount must be greater than 0.' };
+    }
+
+    const { data: split } = await supabase
+        .from('expense_splits')
+        .select('id, expense_id, user_id, amount, amount_paid, is_paid, expenses!inner(id, group_id, paid_by_user_id, created_by, funding_type)')
+        .eq('id', values.splitId)
+        .single();
+
+    if (!split) {
+        return { error: 'Contribution record not found.' };
+    }
+
+    const expense = split.expenses as unknown as {
+        id: string;
+        group_id: string;
+        paid_by_user_id: string | null;
+        created_by: string | null;
+        funding_type?: string | null;
+    };
+
+    if (expense.group_id !== values.groupId) {
+        return { error: 'Invalid group for this record.' };
+    }
+
+    const fundingType = normalizeFundingType(expense.funding_type, expense.paid_by_user_id);
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    const isCreator = expense.created_by === currentUser.id;
+    const isCreditor = expense.paid_by_user_id === currentUser.id;
+
+    const canRecord =
+        fundingType === 'reimbursement'
+            ? isCreditor || isAdmin
+            : fundingType === 'partial_advance'
+            ? isAdmin || isCreator || isCreditor
+            : isAdmin || isCreator;
+
+    if (!canRecord) {
+        return { error: 'You are not authorized to record payments for this expense.' };
+    }
+
+    const currentPaid = getSplitPaidAmount(split);
+    const remaining = getSplitRemainingAmount(split);
+
+    if (values.amount > remaining + 0.01) {
+        return { error: `Amount exceeds remaining balance (₦${remaining.toLocaleString()}).` };
+    }
+
+    const { error: paymentError } = await supabase
+        .from('expense_payments')
+        .insert({
+            expense_id: expense.id,
+            split_id: split.id,
+            group_id: values.groupId,
+            user_id: split.user_id,
+            amount: values.amount,
+            payment_date: values.paymentDate || new Date().toISOString().split('T')[0],
+            payment_method: values.paymentMethod || 'bank_transfer',
+            recorded_by: currentUser.id,
+            reference: values.reference?.trim() || null,
+        });
+
+    if (paymentError) {
+        console.error('Error recording member payment:', paymentError);
+        return { error: 'Could not save payment record. Ensure the expense_payments table exists.' };
+    }
+
+    const newAmountPaid = Math.min(Number(split.amount), Math.round((currentPaid + values.amount) * 100) / 100);
+    const isNowPaid = newAmountPaid >= Number(split.amount) - 0.01;
+    const newStatus = isNowPaid ? 'paid' : 'partially_paid';
+
+    const { error: splitUpdateError } = await supabase
+        .from('expense_splits')
+        .update({
+            amount_paid: newAmountPaid,
+            status: newStatus,
+            is_paid: isNowPaid,
+            paid_at: isNowPaid ? new Date().toISOString() : null,
+        })
+        .eq('id', split.id);
+
+    if (splitUpdateError) {
+        console.error('Error updating split balance:', splitUpdateError);
+        return { error: 'Payment was saved, but could not update the split balance.' };
+    }
+
+    // Update parent expense status
+    const { data: allSplits } = await supabase
+        .from('expense_splits')
+        .select('amount, amount_paid, is_paid')
+        .eq('expense_id', expense.id);
+
+    if (allSplits && allSplits.length > 0) {
+        const allPaid = allSplits.every((s) => getSplitRemainingAmount(s) <= 0.01);
+        const anyPaid = allSplits.some((s) => getSplitPaidAmount(s) > 0);
+        const nextExpenseStatus = allPaid
+            ? fundingType === 'reimbursement'
+                ? 'settled'
+                : 'fully_collected'
+            : anyPaid
+            ? 'partially_collected'
+            : 'pending';
+
+        await supabase
+            .from('expenses')
+            .update({ status: nextExpenseStatus })
+            .eq('id', expense.id);
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    revalidatePath('/history');
+    revalidatePath('/my-debts');
+    return { success: true };
+}
+
+export async function markSplitPaid(splitId: string, groupId: string) {
+    const supabase = createClient();
+    const { data: split } = await supabase
+        .from('expense_splits')
+        .select('amount, amount_paid, is_paid')
+        .eq('id', splitId)
+        .single();
+
+    if (!split) {
+        return { error: 'Contribution record not found.' };
+    }
+
+    const remaining = getSplitRemainingAmount(split);
+    if (remaining <= 0) {
+        return { success: true };
+    }
+
+    return recordMemberPayment({
+        splitId,
+        groupId,
+        amount: remaining,
+        paymentDate: new Date().toISOString().split('T')[0],
+        paymentMethod: 'bank_transfer',
+    });
+}
+
+interface RecordProviderPaymentValues {
+    expenseId: string;
+    groupId: string;
+    amount: number;
+    paidTo: string;
+    paidByUserId: string;
+    paymentDate: string;
+    reference?: string;
+}
+
+export async function recordProviderPayment(values: RecordProviderPaymentValues) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join the group first.' };
+    }
+
+    if (!values.amount || values.amount <= 0) {
+        return { error: 'Payment amount must be greater than 0.' };
+    }
+
+    if (!values.paidTo.trim()) {
+        return { error: 'Please enter who received the payment (e.g. NEPA).' };
+    }
+
+    const [{ data: expense }, { data: existingDisbursements }] = await Promise.all([
+        supabase
+            .from('expenses')
+            .select('id, group_id, amount, advance_amount, paid_by_user_id, created_by, funding_type, expense_splits(user_id, amount, amount_paid, is_paid)')
+            .eq('id', values.expenseId)
+            .single(),
+        supabase
+            .from('expense_disbursements')
+            .select('amount')
+            .eq('expense_id', values.expenseId),
+    ]);
+
+    if (!expense || expense.group_id !== values.groupId) {
+        return { error: 'Expense not found in this group.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    const isCreator = expense.created_by === currentUser.id;
+    if (!isAdmin && !isCreator) {
+        return { error: 'Only a group admin or expense creator can record payments to a service provider.' };
+    }
+
+    const splits = (expense.expense_splits as { user_id: string; amount: number; amount_paid?: number | null; is_paid: boolean }[]) || [];
+    const advanceAmount = Number(expense.advance_amount || 0);
+    const payerSplit = expense.paid_by_user_id
+        ? splits.find((s) => s.user_id === expense.paid_by_user_id)
+        : undefined;
+    const payerCoveredByAdvance = payerSplit ? Math.min(Number(payerSplit.amount), advanceAmount) : 0;
+
+    const totalMemberPaid = splits.reduce((sum, s) => sum + getSplitPaidAmount(s), 0);
+    const poolFundsCollected = Math.max(0, totalMemberPaid - payerCoveredByAdvance);
+
+    const totalDisbursed = (existingDisbursements || []).reduce(
+        (sum, d) => sum + Number(d.amount || 0),
+        0
+    );
+    const effectiveAlreadyDisbursed = Math.max(totalDisbursed, advanceAmount);
+    const poolFundsAlreadyDisbursed = Math.max(0, effectiveAlreadyDisbursed - advanceAmount);
+
+    const remainingGroupFunds = Math.max(0, poolFundsCollected - poolFundsAlreadyDisbursed);
+    const remainingBillBalance = Math.max(0, Number(expense.amount) - effectiveAlreadyDisbursed);
+
+    if (values.amount > remainingGroupFunds + 0.01) {
+        return {
+            error: `Cannot pay more than remaining collected group funds (₦${remainingGroupFunds.toLocaleString()}).`,
+        };
+    }
+
+    if (values.amount > remainingBillBalance + 0.01) {
+        return {
+            error: `Payment exceeds remaining bill balance (₦${remainingBillBalance.toLocaleString()}).`,
+        };
+    }
+
+    const { error: insertError } = await supabase.from('expense_disbursements').insert({
+        expense_id: values.expenseId,
+        group_id: values.groupId,
+        amount: values.amount,
+        paid_by: values.paidByUserId,
+        paid_to: values.paidTo.trim(),
+        payment_date: values.paymentDate || new Date().toISOString().split('T')[0],
+        reference: values.reference?.trim() || null,
+        created_by: currentUser.id,
+    });
+
+    if (insertError) {
+        console.error('Error recording expense disbursement:', insertError);
+        return { error: 'Could not record the disbursement. Ensure the expense_disbursements table exists.' };
+    }
+
+    const newTotalPaid = effectiveAlreadyDisbursed + values.amount;
+    if (newTotalPaid >= Number(expense.amount) - 0.01) {
+        await supabase
+            .from('expenses')
+            .update({
+                provider_paid: true,
+                provider_paid_at: new Date().toISOString(),
+                status: 'paid_to_provider',
+            })
+            .eq('id', values.expenseId);
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    revalidatePath('/history');
+    return { success: true };
 }
 
 export async function revokeDirectInvite(formData: FormData) {
@@ -476,10 +856,9 @@ export async function revokeDirectInvite(formData: FormData) {
     
     const authUser = await requireAuthUser();
 
-    const { data: group } = await supabase.from('groups').select('owner_id').eq('id', groupId).single();
     const { data: user } = await supabase.from('users').select('id').eq('auth_id', authUser.id).single();
     
-    if (!group || !user || group.owner_id !== user.id) {
+    if (!user || !(await isGroupAdmin(supabase, groupId, user.id))) {
         return { error: 'You are not authorized to perform this action.' };
     }
 
@@ -487,6 +866,7 @@ export async function revokeDirectInvite(formData: FormData) {
         .from('invites')
         .update({ status: 'revoked' })
         .eq('token', token)
+        .eq('group_id', groupId)
         .eq('invite_type', 'direct');
 
     if (error) {
@@ -515,7 +895,7 @@ export async function regenerateCommunityInvite(formData: FormData) {
     
     const { data: group } = await supabase.from('groups').select('owner_id, name').eq('id', groupId).single();
 
-    if (!group || !inviter || group.owner_id !== inviter.id) {
+    if (!group || !inviter || !(await isGroupAdmin(supabase, groupId, inviter.id))) {
         return { error: 'You are not authorized to perform this action.' };
     }
     

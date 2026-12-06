@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { requireUser } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
 import MyDebtsPageContent from '@/components/my-debts-page-content';
+import { getSplitRemainingAmount, normalizeFundingType } from '@/lib/expenses/calculations';
 
 export default async function MyDebtsPage() {
     const user = await requireUser();
@@ -18,37 +19,51 @@ export default async function MyDebtsPage() {
         .from('expense_splits')
         .select(`
             amount,
+            amount_paid,
             is_paid,
             expenses!inner(
                 id,
+                title,
                 description,
                 paid_by_user_id,
+                funding_type,
                 groups!inner(id, name),
-                users!inner(id, display_name, avatar_url)
+                users(id, display_name, avatar_url)
             )
         `)
         .eq('user_id', currentUserId)
-        .eq('is_paid', false)
-        .neq('expenses.paid_by_user_id', currentUserId);
+        .eq('is_paid', false);
 
     if (error) {
         console.error("Error fetching my debts:", error);
     }
     
-    const pendingShares = splits?.map(split => {
-        const expense = split.expenses as any; // Type casting for simplicity
-        const payer = expense.users;
-        const group = expense.groups;
-        return {
-            to: payer.display_name || 'Someone',
-            toAvatar: payer.avatar_url,
-            toInitials: (payer.display_name || 'S').split(' ').map((n:string) => n[0]).join(''),
-            amount: split.amount,
-            for: expense.description,
-            group: group.name,
-            groupId: group.id
-        }
-    }) || [];
+    const pendingShares = splits
+        ?.filter(split => {
+            const expense = split.expenses as any;
+            const fundingType = normalizeFundingType(expense?.funding_type, expense?.paid_by_user_id);
+            const remaining = getSplitRemainingAmount(split as any);
+            return remaining > 0 && (fundingType !== 'reimbursement' || expense?.paid_by_user_id !== currentUserId);
+        })
+        .map(split => {
+            const expense = split.expenses as any;
+            const fundingType = normalizeFundingType(expense.funding_type, expense.paid_by_user_id);
+            const payer = expense.users;
+            const group = expense.groups;
+            const remaining = getSplitRemainingAmount(split as any);
+            const targetName = fundingType === 'group_collection'
+                ? `${group.name} (Group Collection)`
+                : payer?.display_name || `${group.name} (Group Pool)`;
+            return {
+                to: targetName,
+                toAvatar: fundingType === 'group_collection' ? null : payer?.avatar_url,
+                toInitials: targetName.split(' ').map((n:string) => n[0]).join('').slice(0, 2),
+                amount: remaining,
+                for: expense.title || expense.description,
+                group: group.name,
+                groupId: group.id
+            };
+        }) || [];
   
   return (
     <>

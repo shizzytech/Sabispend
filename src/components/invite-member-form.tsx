@@ -17,8 +17,7 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useToast } from '@/hooks/use-toast';
 import { inviteMember } from '@/app/actions';
-import { Loader2 } from 'lucide-react';
-import { Label } from '@/components/ui/label';
+import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 const formSchema = z.object({
@@ -28,10 +27,11 @@ const formSchema = z.object({
   expiry: z.string(),
 });
 
-export function InviteMemberForm({ groupId }: { groupId: string }) {
+export function InviteMemberForm({ groupId, groupName }: { groupId: string; groupName?: string }) {
   const { toast } = useToast();
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [lastInvitedName, setLastInvitedName] = React.useState<string | null>(null);
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
@@ -64,9 +64,12 @@ export function InviteMemberForm({ groupId }: { groupId: string }) {
         description: result.error,
       });
     } else {
+      setLastInvitedName(values.name);
       toast({
         title: 'Invite Sent!',
-        description: `An invite has been generated for ${values.name}.`,
+        description: groupName
+          ? `Invitation generated for ${values.name} to join ${groupName}.`
+          : `An invite has been generated for ${values.name}.`,
       });
       form.reset(); // Reset form on success
       router.refresh();
@@ -182,6 +185,16 @@ export function InviteMemberForm({ groupId }: { groupId: string }) {
             </FormItem>
           )}
         />
+
+        {lastInvitedName && groupName && (
+          <div className="flex items-center gap-2 rounded-md border border-primary/20 bg-primary/10 px-3 py-2 text-sm text-foreground">
+            <CheckCircle2 className="h-4 w-4 text-primary flex-shrink-0" />
+            <span>
+              Invitation generated for <strong>{lastInvitedName}</strong> to join{' '}
+              <strong>{groupName}</strong>.
+            </span>
+          </div>
+        )}
 
         <Button type="submit" className="w-full" disabled={isSubmitting}>
           {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

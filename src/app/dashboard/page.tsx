@@ -16,22 +16,27 @@ import type { Group } from '@/lib/definitions';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth/require-user';
 import { GuestUpgradePrompt } from '@/components/guest-upgrade-prompt';
+import { getSplitRemainingAmount, normalizeFundingType } from '@/lib/expenses/calculations';
 
 // Re-exporting Expense and ExpenseSplit with correct FK names for this page
 type Expense = {
   id: string;
   group_id: string;
+  title?: string | null;
   description: string;
   amount: number;
-  paid_by_user_id: string;
+  advance_amount?: number | null;
+  paid_by_user_id: string | null;
+  funding_type?: string | null;
   date: string;
   expense_splits: ExpenseSplit[];
 };
 
 type ExpenseSplit = {
   user_id: string;
-  is_paid: boolean;
   amount: number;
+  amount_paid?: number | null;
+  is_paid: boolean;
 };
 
 
@@ -107,19 +112,32 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
   let pendingSharesTotal = 0; // Amount the current user owes others
 
   allExpenses.forEach(expense => {
-    // If the current user paid, they get back from others
-    if (expense.paid_by_user_id === currentUserId) {
+    const fundingType = normalizeFundingType(expense.funding_type, expense.paid_by_user_id);
+
+    // Reimbursement: upfront payer gets back unpaid shares from others
+    if (fundingType === 'reimbursement' && expense.paid_by_user_id === currentUserId) {
       expense.expense_splits.forEach(split => {
-        if (split.user_id !== currentUserId && !split.is_paid) {
-          getsBack += split.amount;
+        const remaining = getSplitRemainingAmount(split);
+        if (split.user_id !== currentUserId && remaining > 0) {
+          getsBack += remaining;
         }
       });
+    } else if (fundingType === 'partial_advance' && expense.paid_by_user_id === currentUserId) {
+      const advanceAmount = Number(expense.advance_amount || 0);
+      const payerSplit = expense.expense_splits.find(s => s.user_id === currentUserId);
+      const excessAdvance = payerSplit
+        ? Math.max(0, advanceAmount - Number(payerSplit.amount || 0))
+        : advanceAmount;
+      getsBack += excessAdvance;
     }
 
-    // Check splits where the current user is a participant and has a pending share
+    // Check splits where the current user has an unpaid share or collection contribution
     const userSplit = expense.expense_splits.find(split => split.user_id === currentUserId);
-    if (userSplit && expense.paid_by_user_id !== currentUserId && !userSplit.is_paid) {
-      pendingSharesTotal += userSplit.amount;
+    if (userSplit) {
+      const remaining = getSplitRemainingAmount(userSplit);
+      if (remaining > 0 && (fundingType !== 'reimbursement' || expense.paid_by_user_id !== currentUserId)) {
+        pendingSharesTotal += remaining;
+      }
     }
   });
 
@@ -140,21 +158,29 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
   }
 
   allExpenses.forEach(expense => {
+    const fundingType = normalizeFundingType(expense.funding_type, expense.paid_by_user_id);
     const groupName = userGroups.find(g => g.id === expense.group_id)?.name || 'a group';
-    // If current user paid, others owe them
-    if (expense.paid_by_user_id === currentUserId) {
+    const expenseLabel = expense.title || expense.description;
+    // If current user paid upfront (reimbursement), others owe them
+    if (fundingType === 'reimbursement' && expense.paid_by_user_id === currentUserId) {
       expense.expense_splits.forEach(split => {
-        if (split.user_id !== currentUserId && !split.is_paid) {
+        const remaining = getSplitRemainingAmount(split);
+        if (split.user_id !== currentUserId && remaining > 0) {
           const memberName = userMap.get(split.user_id) || 'Someone';
-          pendingItems.getsBack.push({ from: memberName, amount: split.amount, for: expense.description, group: groupName });
+          pendingItems.getsBack.push({ from: memberName, amount: remaining, for: expenseLabel, group: groupName });
         }
       });
     }
-    // If someone else paid and current user is in split
+    // Check if current user owes money (reimbursement, group collection, or partial advance)
     const userSplit = expense.expense_splits.find(s => s.user_id === currentUserId);
-    if (userSplit && expense.paid_by_user_id !== currentUserId && !userSplit.is_paid) {
-      const payerName = userMap.get(expense.paid_by_user_id) || 'Someone';
-      pendingItems.shares.push({ to: payerName, amount: userSplit.amount, for: expense.description, group: groupName });
+    if (userSplit) {
+      const remaining = getSplitRemainingAmount(userSplit);
+      if (remaining > 0 && (fundingType !== 'reimbursement' || expense.paid_by_user_id !== currentUserId)) {
+        const payerName = fundingType === 'group_collection'
+          ? `${groupName} (Collection)`
+          : (expense.paid_by_user_id ? userMap.get(expense.paid_by_user_id) : null) || 'Someone';
+        pendingItems.shares.push({ to: payerName, amount: remaining, for: expenseLabel, group: groupName });
+      }
     }
   });
 
