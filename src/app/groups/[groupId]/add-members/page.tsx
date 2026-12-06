@@ -11,7 +11,21 @@ import { revokeDirectInvite, regenerateCommunityInvite } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { unstable_noStore as noStore } from 'next/cache';
+import { headers } from 'next/headers';
 import { InviteMemberForm } from "@/components/invite-member-form";
+
+async function getRequestBaseUrl(): Promise<string> {
+  const headersList = await headers();
+  const rawHost = headersList.get('x-forwarded-host') || headersList.get('host');
+  const host = rawHost?.split(',')[0].trim();
+  if (!host) {
+    return process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002';
+  }
+  const rawProto = headersList.get('x-forwarded-proto')?.split(',')[0].trim();
+  const isLocalHost = host.startsWith('localhost') || host.startsWith('127.0.0.1');
+  const protocol = rawProto || (isLocalHost ? 'http' : 'https');
+  return `${protocol}://${host}`;
+}
 
 
 const getInitials = (name: string | null) => {
@@ -77,9 +91,10 @@ export default async function AddMembersPage({ params }: { params: { groupId: st
   
   const allDisplayMembers = [...joinedMembers, ...pendingMembers];
 
+  const baseUrl = await getRequestBaseUrl();
+
   const constructWhatsappLink = (token: string | null, phone: string | null) => {
     if (!token) return '';
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002';
     const joinUrl = `${baseUrl}/i/${token}`;
 
     const message = `Hi 👋
@@ -99,12 +114,13 @@ You can accept or decline. No signup needed.`;
   }
   
   const communityInviteCode = communityInvite?.token || '';
+  const communityInviteUrl = `${baseUrl}/i/${communityInviteCode}`;
   const communityInviteMessage = `Hello everyone 👋
 
 We’re using SabiSpend to track shared expenses for ${group.name}
 (no confusion, no money issues later).
 
-👉 Join here: ${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${communityInviteCode}
+👉 Join here: ${communityInviteUrl}
 
 Accept if you’re part of this group.
 Decline if not.`;
@@ -197,7 +213,7 @@ Decline if not.`;
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
                   <p className="text-sm font-mono p-2 rounded-md bg-muted text-muted-foreground w-full overflow-x-auto">
-                      {`${process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:9002'}/i/${communityInviteCode}`}
+                      {communityInviteUrl}
                   </p>
                   <Button variant="outline" asChild className="w-full sm:w-auto flex-shrink-0" disabled={!communityInviteCode}>
                       <Link href={communityWhatsappLink} target="_blank">
