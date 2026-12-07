@@ -165,6 +165,27 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
       }));
   }
 
+  const savingsSummaryByGroup = new Map<string, string>();
+  if (groupIds.length > 0) {
+    const { data: savingsPlansData } = await supabase
+      .from('savings_plans')
+      .select('group_id, contribution_amount, frequency, custom_interval_days, total_periods')
+      .in('group_id', groupIds);
+
+    (savingsPlansData as Array<{
+      group_id: string;
+      contribution_amount: number;
+      frequency: RotationalFrequency;
+      custom_interval_days?: number | null;
+      total_periods: number;
+    }> | null)?.forEach((sp) => {
+      savingsSummaryByGroup.set(
+        sp.group_id,
+        `Savings: ₦${Number(sp.contribution_amount).toLocaleString()} · ${sp.total_periods} periods`
+      );
+    });
+  }
+
   // Calculate Balances
   let getsBack = 0; // Amount others owe the current user
   let pendingSharesTotal = 0; // Amount the current user owes others
@@ -399,6 +420,13 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
                       <CardContent className="flex-grow">
                         {group.rotational_summary ? (
                           <Badge variant="outline">{group.rotational_summary}</Badge>
+                        ) : savingsSummaryByGroup.has(group.id) ? (
+                          <Badge
+                            variant="outline"
+                            className="border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          >
+                            {savingsSummaryByGroup.get(group.id)}
+                          </Badge>
                         ) : (
                           <p className="text-sm text-muted-foreground">
                             {group.expense_count} expenses tracked.

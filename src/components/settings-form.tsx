@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { ChevronRight, Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { normalizePhoneForStorage } from '@/lib/phone';
+import { checkAccountDeletionBlocked, leaveGroupSafely } from '@/app/actions';
 import { useRouter } from 'next/navigation';
 import type { User as AuthUser } from '@supabase/supabase-js';
 
@@ -27,6 +28,7 @@ type SettingsFormProps = {
   userId: string;
   initialDisplayName?: string | null;
   initialPhoneNumber?: string | null;
+  initialShareHistory?: boolean;
 }
 
 export function SettingsForm({
@@ -35,6 +37,7 @@ export function SettingsForm({
   userId,
   initialDisplayName,
   initialPhoneNumber,
+  initialShareHistory = true,
 }: SettingsFormProps) {
   const { toast } = useToast();
   const router = useRouter();
@@ -44,6 +47,7 @@ export function SettingsForm({
   const [phoneNumber, setPhoneNumber] = React.useState(
     initialPhoneNumber || (authUser.user_metadata?.phone_number as string | undefined) || authUser.phone || ''
   );
+  const [shareHistory, setShareHistory] = React.useState(initialShareHistory);
   const [userGroups, setUserGroups] = React.useState(initialGroups);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isDeleting, setIsDeleting] = React.useState(false);
@@ -58,14 +62,26 @@ export function SettingsForm({
       }
     });
     
-    // Also update the user display_name and phone_number
-    const { error: userError } = await supabase
+    // Also update the user display_name, phone_number, and history consent
+    let { error: userError } = await supabase
+        .from('users')
+        .update({
+          display_name: name,
+          phone_number: normalizedPhone,
+          share_contribution_history: shareHistory,
+        })
+        .eq('auth_id', authUser.id);
+
+    if (userError && (userError.code === '42703' || userError.code === 'PGRST204')) {
+      const retry = await supabase
         .from('users')
         .update({
           display_name: name,
           phone_number: normalizedPhone,
         })
         .eq('auth_id', authUser.id);
+      userError = retry.error;
+    }
 
     setIsSaving(false);
 
@@ -86,71 +102,32 @@ export function SettingsForm({
   };
 
   const handleLeaveGroup = async (groupId: string, groupName: string) => {
-    const { data: activeCycle } = await supabase
-      .from('rotational_cycles')
-      .select('id')
-      .eq('group_id', groupId)
-      .eq('status', 'active')
-      .maybeSingle();
-
-    if (activeCycle) {
-      const [{ data: mySlot }, { data: myContribs }] = await Promise.all([
-        supabase
-          .from('rotational_slots')
-          .select('has_collected')
-          .eq('cycle_id', activeCycle.id)
-          .eq('user_id', userId)
-          .maybeSingle(),
-        supabase
-          .from('rotational_contributions')
-          .select('amount_due, amount_paid')
-          .eq('cycle_id', activeCycle.id)
-          .eq('user_id', userId),
-      ]);
-
-      const unpaidObligation = (myContribs || []).reduce(
-        (sum, c) => sum + Math.max(0, Number(c.amount_due || 0) - Number(c.amount_paid || 0)),
-        0
-      );
-
-      if (mySlot?.has_collected && unpaidObligation > 0) {
-        toast({
-          variant: 'destructive',
-          title: 'Cannot leave active cycle',
-          description: `You have already collected a payout in "${groupName}" and still owe ₦${unpaidObligation.toLocaleString()} across remaining rounds. Contact your group Admin for a documented replacement.`,
-        });
-        return;
-      }
-
-      if (unpaidObligation > 0) {
-        toast({
-          variant: 'destructive',
-          title: 'Outstanding contribution obligation',
-          description: `You still have ₦${unpaidObligation.toLocaleString()} scheduled in "${groupName}". Ask your Admin to replace your slot formally first.`,
-        });
-        return;
-      }
+    const res = await leaveGroupSafely(groupId);
+    if (res?.error) {
+      toast({
+        variant: 'destructive',
+        title: 'Cannot leave group',
+        description: res.error,
+      });
+      return;
     }
 
-    const { error } = await supabase
-        .from('group_members')
-        .delete()
-        .match({ group_id: groupId, user_id: userId });
-    
-    if (error) {
-        toast({
-            variant: 'destructive',
-            title: 'Error leaving group',
-            description: error.message
-        });
-    } else {
-        toast({ title: `You have left the "${groupName}" group.` });
-        setUserGroups(prevGroups => prevGroups.filter(g => g.id !== groupId));
-    }
-  }
+    toast({ title: `You have left the "${groupName}" group.` });
+    setUserGroups((prevGroups) => prevGroups.filter((g) => g.id !== groupId));
+  };
 
   const handleDeleteAccount = async () => {
     setIsDeleting(true);
+    const guard = await checkAccountDeletionBlocked();
+    if (guard?.blocked) {
+      setIsDeleting(false);
+      toast({
+        variant: 'destructive',
+        title: 'Account Deletion Blocked',
+        description: guard.error,
+      });
+      return;
+    }
     // A proper account deletion would require a server-side operation
     // with admin privileges. For this app, we will sign the user out for safety.
     await supabase.auth.signOut();
@@ -197,6 +174,19 @@ export function SettingsForm({
             <Label htmlFor="email">Email</Label>
             <Input id="email" value={authUser.email} disabled />
             <p className="text-xs text-muted-foreground">Your email address can't be changed.</p>
+          </div>
+          <div className="flex items-center justify-between pt-2 border-t">
+            <Label htmlFor="share-history-consent" className="flex flex-col space-y-1 pr-4">
+              <span>Share contribution reliability summary</span>
+              <span className="font-normal leading-snug text-muted-foreground">
+                Allow prospective rotational groups to see your consented factual record (Completed Cycles, On-time / Late counts) without exposing other group names.
+              </span>
+            </Label>
+            <Switch
+              id="share-history-consent"
+              checked={shareHistory}
+              onCheckedChange={setShareHistory}
+            />
           </div>
           <Button onClick={handleSaveChanges} disabled={isSaving}>
             {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

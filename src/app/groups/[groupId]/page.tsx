@@ -16,11 +16,32 @@ import {
   RotationalGroupView,
   type RotationalContribution,
   type RotationalCycle,
+  type RotationalDefaultRecord,
   type RotationalOrderChange,
   type RotationalPaymentClaim,
   type RotationalRound,
   type RotationalSlot,
+  type MemberPayoutAccount,
+  type PayoutAccountAccessLog,
+  type MemberCommitmentDeclaration,
 } from "@/components/rotational-group-view";
+import {
+  SavingsGroupView,
+  type SavingsContribution,
+  type SavingsPlan,
+  type SavingsWithdrawal,
+} from "@/components/savings-group-view";
+import {
+  classifyReliabilityLabel,
+  computeMemberReliabilityRecords,
+  type MemberReliabilityRecord,
+  type ReliabilityClaimInput,
+  type ReliabilityContributionInput,
+  type ReliabilityCycleInput,
+  type ReliabilityRoundInput,
+  type ReliabilitySlotInput,
+  type ReliabilityDefaultInput,
+} from "@/lib/rotational/reliability";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { requireUser } from "@/lib/auth/require-user";
 import { isGroupAdmin } from "@/lib/auth/group-admin";
@@ -157,22 +178,53 @@ export default async function GroupPage({
   );
   const userMap = new Map(members.map((p) => [p.id, p]));
 
-  const { data: rotationalCycleData } = await supabase
-    .from("rotational_cycles")
-    .select(
-      "id, group_id, description, contribution_amount, commitment_deposit_amount, frequency, custom_interval_days, start_date, target_members, deadline_day, payout_day, payout_offset_days, require_full_collection, current_round, total_rounds, status"
-    )
-    .eq("group_id", params.groupId)
-    .maybeSingle();
+  const [{ data: rotationalCycleData }, { data: savingsPlanData }] = await Promise.all([
+    supabase
+      .from("rotational_cycles")
+      .select("*")
+      .eq("group_id", params.groupId)
+      .maybeSingle(),
+    supabase
+      .from("savings_plans")
+      .select("*")
+      .eq("group_id", params.groupId)
+      .maybeSingle(),
+  ]);
 
   const rotationalCycle = rotationalCycleData as RotationalCycle | null;
+  const savingsPlan = savingsPlanData as SavingsPlan | null;
   const isRotational = groupData.group_kind === "rotational" || Boolean(rotationalCycle);
+  const isSavings = groupData.group_kind === "accumulated_savings" || Boolean(savingsPlan);
+
+  let savingsContributions: SavingsContribution[] = [];
+  let savingsWithdrawals: SavingsWithdrawal[] = [];
+
+  if (isSavings && savingsPlan) {
+    const [{ data: sContribs }, { data: sWithdrawals }] = await Promise.all([
+      supabase
+        .from("savings_contributions")
+        .select("*")
+        .eq("plan_id", savingsPlan.id)
+        .order("submitted_at", { ascending: true }),
+      supabase
+        .from("savings_withdrawals")
+        .select("*")
+        .eq("plan_id", savingsPlan.id)
+        .order("requested_at", { ascending: false }),
+    ]);
+
+    savingsContributions = (sContribs as SavingsContribution[] | null) || [];
+    savingsWithdrawals = (sWithdrawals as SavingsWithdrawal[] | null) || [];
+  }
 
   let rotationalSlots: RotationalSlot[] = [];
   let rotationalRounds: RotationalRound[] = [];
   let rotationalContributions: RotationalContribution[] = [];
   let rotationalPaymentClaims: RotationalPaymentClaim[] = [];
   let rotationalOrderHistory: RotationalOrderChange[] = [];
+  let rotationalDefaults: RotationalDefaultRecord[] = [];
+  let reliabilityRecords: Record<string, MemberReliabilityRecord> = {};
+  let riskSummary: { withCompletedHistory: number; withoutHistory: number } | undefined;
 
   if (isRotational && rotationalCycle) {
     const [
@@ -181,10 +233,11 @@ export default async function GroupPage({
       { data: contribsData },
       { data: claimsData },
       { data: historyData },
+      { data: defaultsData },
     ] = await Promise.all([
       supabase
         .from("rotational_slots")
-        .select("id, user_id, slot_order, has_collected, collected_at, confirmed, confirmed_at, deposit_expected, deposit_paid, deposit_applied, deposit_refunded, deposit_status, deposit_reference, deposit_refunded_at, guarantor_name, guarantor_contact, guarantor_status, guarantor_terms_accepted, guarantor_confirmed_at, guarantor_token")
+        .select("*")
         .eq("cycle_id", rotationalCycle.id)
         .order("slot_order", { ascending: true }),
       supabase
@@ -194,7 +247,7 @@ export default async function GroupPage({
         .order("round_number", { ascending: true }),
       supabase
         .from("rotational_contributions")
-        .select("id, round_id, user_id, amount_due, amount_paid, status, paid_at, payment_method, reference")
+        .select("*")
         .eq("cycle_id", rotationalCycle.id),
       supabase
         .from("rotational_payment_claims")
@@ -206,6 +259,11 @@ export default async function GroupPage({
         .select("id, changed_by, reason, created_at")
         .eq("cycle_id", rotationalCycle.id)
         .order("created_at", { ascending: false }),
+      supabase
+        .from("rotational_defaults")
+        .select("*")
+        .eq("cycle_id", rotationalCycle.id)
+        .order("created_at", { ascending: false }),
     ]);
 
     rotationalSlots = (slotsData as RotationalSlot[] | null) || [];
@@ -213,6 +271,155 @@ export default async function GroupPage({
     rotationalContributions = (contribsData as RotationalContribution[] | null) || [];
     rotationalPaymentClaims = (claimsData as RotationalPaymentClaim[] | null) || [];
     rotationalOrderHistory = (historyData as RotationalOrderChange[] | null) || [];
+    rotationalDefaults = (defaultsData as RotationalDefaultRecord[] | null) || [];
+
+    const memberIds = members.map((m) => m.id);
+    if (memberIds.length > 0) {
+      const historyVisibility = rotationalCycle.history_visibility || "consented_summary";
+      const consentMap = new Map<string, boolean>();
+      const { data: consentRows } = await supabase
+        .from("users")
+        .select("id, share_contribution_history")
+        .in("id", memberIds);
+      (consentRows as { id: string; share_contribution_history?: boolean | null }[] | null)?.forEach(
+        (r) => {
+          if (r.share_contribution_history === false) {
+            consentMap.set(r.id, false);
+          }
+        }
+      );
+
+      let rawRecords: Record<string, MemberReliabilityRecord> = {};
+
+      if (historyVisibility === "cycle_only") {
+        rawRecords = computeMemberReliabilityRecords({
+          memberIds,
+          cycles: [{ id: rotationalCycle.id, status: rotationalCycle.status }],
+          slots: rotationalSlots.map((s) => ({
+            cycle_id: rotationalCycle.id,
+            user_id: s.user_id,
+            deposit_applied: s.deposit_applied,
+          })),
+          rounds: rotationalRounds.map((r) => ({
+            id: r.id,
+            cycle_id: rotationalCycle.id,
+            contribution_deadline: r.contribution_deadline,
+            due_date: r.due_date,
+          })),
+          contributions: rotationalContributions.map((c) => ({
+            ...c,
+            cycle_id: rotationalCycle.id,
+          })),
+          claims: rotationalPaymentClaims,
+          defaults: rotationalDefaults.map((d) => ({
+            cycle_id: rotationalCycle.id,
+            user_id: d.user_id,
+            status: d.status,
+            amount_owed: Number(d.amount_owed || 0),
+          })),
+        });
+      } else {
+        // Try privacy-preserving cross-cycle RPC first; fallback to visible rotational cycles
+        const { data: rpcRecords, error: rpcError } = await supabase.rpc(
+          "get_member_contribution_records",
+          { target_user_ids: memberIds }
+        );
+
+        if (!rpcError && Array.isArray(rpcRecords)) {
+          rpcRecords.forEach((row: Record<string, unknown>) => {
+            const userId = String(row.user_id || "");
+            if (!userId) return;
+            const completedCycles = Number(row.completed_cycles || 0);
+            const totalContributions = Number(row.total_contributions || 0);
+            const onTimePayments = Number(row.on_time_payments || 0);
+            const latePayments = Number(row.late_payments || 0);
+            const defaultedCycles = Number(row.defaulted_cycles || 0);
+            const unresolvedDefaults = Number(
+              row.unresolved_defaults ?? row.defaulted_cycles ?? 0
+            );
+            const currentOutstanding = Number(row.current_outstanding || 0);
+            rawRecords[userId] = {
+              userId,
+              completedCycles,
+              totalContributions,
+              onTimePayments,
+              latePayments,
+              unresolvedDefaults,
+              defaultedCycles,
+              currentOutstanding,
+              label: classifyReliabilityLabel({
+                completedCycles,
+                totalContributions,
+                onTimePayments,
+                latePayments,
+                unresolvedDefaults,
+                defaultedCycles,
+                currentOutstanding,
+              }),
+            };
+          });
+        } else {
+          const [
+            { data: allCycles },
+            { data: allSlots },
+            { data: allRounds },
+            { data: allContribs },
+            { data: allClaims },
+            { data: allDefaults },
+          ] = await Promise.all([
+            supabase.from("rotational_cycles").select("id, status"),
+            supabase
+              .from("rotational_slots")
+              .select("cycle_id, user_id, deposit_applied")
+              .in("user_id", memberIds),
+            supabase
+              .from("rotational_rounds")
+              .select("id, cycle_id, contribution_deadline, due_date"),
+            supabase
+              .from("rotational_contributions")
+              .select("id, cycle_id, round_id, user_id, amount_due, amount_paid, status, paid_at")
+              .in("user_id", memberIds),
+            supabase
+              .from("rotational_payment_claims")
+              .select("contribution_id, payment_date, payment_method, status")
+              .in("user_id", memberIds)
+              .eq("status", "confirmed"),
+            supabase
+              .from("rotational_defaults")
+              .select("cycle_id, user_id, status, amount_owed")
+              .in("user_id", memberIds),
+          ]);
+
+          rawRecords = computeMemberReliabilityRecords({
+            memberIds,
+            cycles: (allCycles as ReliabilityCycleInput[] | null) || [
+              { id: rotationalCycle.id, status: rotationalCycle.status },
+            ],
+            slots: (allSlots as ReliabilitySlotInput[] | null) || [],
+            rounds: (allRounds as ReliabilityRoundInput[] | null) || [],
+            contributions: (allContribs as ReliabilityContributionInput[] | null) || [],
+            claims: (allClaims as ReliabilityClaimInput[] | null) || [],
+            defaults: (allDefaults as ReliabilityDefaultInput[] | null) || [],
+          });
+        }
+      }
+
+      let withCompletedHistory = 0;
+      memberIds.forEach((uid) => {
+        const rec = rawRecords[uid];
+        const consented = consentMap.get(uid) !== false;
+        if (rec && rec.completedCycles > 0 && consented) {
+          withCompletedHistory += 1;
+        }
+        if (historyVisibility !== "hidden" && consented && rec) {
+          reliabilityRecords[uid] = rec;
+        }
+      });
+      riskSummary = {
+        withCompletedHistory,
+        withoutHistory: Math.max(0, memberIds.length - withCompletedHistory),
+      };
+    }
   }
 
   const [{ data: expensesData }, { data: paymentsData }, { data: disbursementsData }] =
@@ -314,6 +521,250 @@ export default async function GroupPage({
   const currentUserBalance = memberBalances[currentUser.id] || 0;
   const isOwner = await isGroupAdmin(supabase, params.groupId, currentUser.id);
 
+  let myPayoutAccount: MemberPayoutAccount | null = null;
+  let myPayoutAccounts: MemberPayoutAccount[] = [];
+  let registeredPayoutUserIds: string[] = [];
+  let turnPayoutAccount: MemberPayoutAccount | null = null;
+  let payoutAccountAccessLogs: PayoutAccountAccessLog[] = [];
+  let payoutAccessLogs: Array<{
+    id: string;
+    payout_account_id: string;
+    accessed_by: string;
+    cycle_id: string;
+    round_id: string;
+    accessed_at: string;
+    access_reason: string;
+  }> = [];
+  let commitmentDeclarations: MemberCommitmentDeclaration[] = [];
+  let defaultResolutions: Array<{
+    id: string;
+    default_id: string;
+    resolution_type: 'Recovery' | 'Reserve' | 'Replacement' | 'Extension';
+    amount_resolved: number;
+    approved_by: string | null;
+    resolution_date: string;
+    notes: string | null;
+    created_at?: string | null;
+  }> = [];
+  let pendingPayoutOtpRequests: Array<{
+    id: string;
+    user_id: string;
+    group_id: string | null;
+    delivery_channel: string;
+    status: string;
+    created_at: string;
+    expires_at: string;
+  }> = [];
+
+  if (isRotational && rotationalCycle) {
+    const {
+      decryptPayoutValue,
+      maskServerAccountNumber,
+      normalizePayoutVerificationStatus,
+      selectActivePayoutAccount,
+    } = await import("@/lib/security/payout-crypto");
+    const memberIds = members.map((m) => m.id);
+    const defaultIds = rotationalDefaults.map((d) => d.id).filter(Boolean);
+    const [
+      myAccExtendedRes,
+      { data: cycleSelectedAccData },
+      { data: regStatusData },
+      { data: accessLogsData },
+      { data: standardAccessLogsData },
+      { data: declData },
+      { data: resolutionsData },
+      { data: pendingOtpData },
+    ] = await Promise.all([
+      supabase
+        .from("member_payout_accounts")
+        .select(
+          "id, user_id, bank_name, account_number_encrypted, account_number, account_name, account_type, verification_status, is_active, created_at, updated_at"
+        )
+        .eq("user_id", currentUser.id)
+        .order("is_active", { ascending: false })
+        .order("updated_at", { ascending: false }),
+      supabase
+        .from("rotational_cycle_payout_accounts")
+        .select("user_id, payout_account_id")
+        .eq("cycle_id", rotationalCycle.id)
+        .eq("user_id", currentUser.id)
+        .maybeSingle(),
+      memberIds.length > 0
+        ? supabase
+            .from("member_payout_accounts")
+            .select("user_id")
+            .in("user_id", memberIds)
+        : Promise.resolve({ data: [] as { user_id: string }[] }),
+      supabase
+        .from("payout_account_access_logs")
+        .select(
+          "id, cycle_id, round_id, round_number, group_id, account_owner_user_id, accessed_by_user_id, accessor_role, accessed_at, revoked_at"
+        )
+        .eq("cycle_id", rotationalCycle.id)
+        .order("accessed_at", { ascending: false })
+        .limit(50),
+      supabase
+        .from("payout_access_logs")
+        .select("id, payout_account_id, accessed_by, cycle_id, round_id, accessed_at, access_reason")
+        .eq("cycle_id", rotationalCycle.id)
+        .order("accessed_at", { ascending: false })
+        .limit(50),
+      supabase
+        .from("member_commitment_declarations")
+        .select(
+          "id, cycle_id, user_id, agreed_amount, collection_position, agreement_version, accepted_at"
+        )
+        .eq("cycle_id", rotationalCycle.id),
+      defaultIds.length > 0
+        ? supabase
+            .from("default_resolutions")
+            .select("id, default_id, resolution_type, amount_resolved, approved_by, resolution_date, notes, created_at")
+            .in("default_id", defaultIds)
+            .order("resolution_date", { ascending: false })
+        : Promise.resolve({ data: [] }),
+      isOwner
+        ? supabase
+            .from("member_verification_codes")
+            .select("id, user_id, group_id, delivery_channel, status, created_at, expires_at")
+            .eq("group_id", params.groupId)
+            .eq("purpose", "update_payout_account")
+            .eq("status", "pending_admin_dispatch")
+            .is("consumed_at", null)
+            .gt("expires_at", new Date().toISOString())
+            .order("created_at", { ascending: false })
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    let rawMyAccounts = myAccExtendedRes.data as
+      | Array<{
+          id?: string;
+          user_id: string;
+          bank_name: string;
+          account_number_encrypted?: string | null;
+          account_number?: string | null;
+          account_name: string;
+          account_type?: string | null;
+          verification_status?: string | null;
+          is_active?: boolean | null;
+          created_at?: string | null;
+          updated_at?: string | null;
+        }>
+      | null;
+
+    if (
+      myAccExtendedRes.error &&
+      (myAccExtendedRes.error.code === "42703" || myAccExtendedRes.error.code === "PGRST204")
+    ) {
+      const { data: legacyAccs } = await supabase
+        .from("member_payout_accounts")
+        .select("user_id, bank_name, account_number, account_name, account_type, created_at, updated_at")
+        .eq("user_id", currentUser.id);
+      rawMyAccounts = (legacyAccs as typeof rawMyAccounts) || [];
+    }
+
+    const cycleSelectedAccountId =
+      (cycleSelectedAccData as { payout_account_id?: string | null } | null)?.payout_account_id || null;
+
+    // Never pass unmasked full bank account numbers in initial SSR props.
+    // Owners reveal full numbers via the authorized revealOwnPayoutAccount server action.
+    myPayoutAccounts = (rawMyAccounts || []).map((acc) => ({
+      id: acc.id,
+      user_id: acc.user_id,
+      bank_name: acc.bank_name,
+      account_number: maskServerAccountNumber(
+        acc.account_number_encrypted || acc.account_number
+      ),
+      account_name: decryptPayoutValue(acc.account_name),
+      account_type: acc.account_type,
+      verification_status: normalizePayoutVerificationStatus(acc.verification_status),
+      is_active: cycleSelectedAccountId ? acc.id === cycleSelectedAccountId : acc.is_active !== false,
+      created_at: acc.created_at,
+      updated_at: acc.updated_at,
+      is_masked: true,
+    }));
+
+    myPayoutAccount = selectActivePayoutAccount(myPayoutAccounts, cycleSelectedAccountId);
+
+    registeredPayoutUserIds = Array.from(
+      new Set(((regStatusData as { user_id: string }[] | null) || []).map((r) => r.user_id))
+    );
+    payoutAccountAccessLogs = (accessLogsData as PayoutAccountAccessLog[] | null) || [];
+    payoutAccessLogs = (standardAccessLogsData as typeof payoutAccessLogs | null) || [];
+    commitmentDeclarations = (declData as MemberCommitmentDeclaration[] | null) || [];
+    defaultResolutions = (resolutionsData as typeof defaultResolutions | null) || [];
+    pendingPayoutOtpRequests = (pendingOtpData as typeof pendingPayoutOtpRequests | null) || [];
+
+    if (rotationalCycle.status === "active") {
+      const activeTurnRound = rotationalRounds.find(
+        (r) =>
+          r.round_number === rotationalCycle.current_round && r.payout_status !== "paid_out"
+      );
+
+      if (activeTurnRound) {
+        const hasOpenAccessLog = payoutAccountAccessLogs.some(
+          (log) =>
+            log.round_id === activeTurnRound.id &&
+            log.accessed_by_user_id === currentUser.id &&
+            !log.revoked_at
+        );
+
+        if (hasOpenAccessLog) {
+          const [turnAccRes, { data: turnCycleBinding }] = await Promise.all([
+            supabase
+              .from("member_payout_accounts")
+              .select(
+                "id, user_id, bank_name, account_number_encrypted, account_number, account_name, account_type, verification_status, is_active, created_at, updated_at"
+              )
+              .eq("user_id", activeTurnRound.recipient_user_id),
+            supabase
+              .from("rotational_cycle_payout_accounts")
+              .select("payout_account_id")
+              .eq("cycle_id", rotationalCycle.id)
+              .eq("user_id", activeTurnRound.recipient_user_id)
+              .maybeSingle(),
+          ]);
+
+          let rawTurnAccs = turnAccRes.data as typeof rawMyAccounts;
+          if (
+            turnAccRes.error &&
+            (turnAccRes.error.code === "42703" || turnAccRes.error.code === "PGRST204")
+          ) {
+            const { data: legacyTurnAccs } = await supabase
+              .from("member_payout_accounts")
+              .select("user_id, bank_name, account_number, account_name, account_type, updated_at")
+              .eq("user_id", activeTurnRound.recipient_user_id);
+            rawTurnAccs = (legacyTurnAccs as typeof rawMyAccounts) || [];
+          }
+
+          const chosenTurnAcc = selectActivePayoutAccount(
+            rawTurnAccs || [],
+            (turnCycleBinding as { payout_account_id?: string | null } | null)?.payout_account_id ||
+              null
+          );
+
+          if (chosenTurnAcc) {
+            turnPayoutAccount = {
+              id: chosenTurnAcc.id,
+              user_id: chosenTurnAcc.user_id,
+              bank_name: chosenTurnAcc.bank_name,
+              account_number: decryptPayoutValue(
+                chosenTurnAcc.account_number_encrypted || chosenTurnAcc.account_number
+              ),
+              account_name: decryptPayoutValue(chosenTurnAcc.account_name),
+              account_type: chosenTurnAcc.account_type,
+              verification_status: normalizePayoutVerificationStatus(
+                chosenTurnAcc.verification_status
+              ),
+              is_active: chosenTurnAcc.is_active !== false,
+              updated_at: chosenTurnAcc.updated_at,
+              is_masked: false,
+            };
+          }
+        }
+      }
+    }
+  }
+
   const getInitials = (name: string | null) => {
     return name?.split(" ").map((n) => n[0]).join("") || "U";
   };
@@ -346,6 +797,11 @@ export default async function GroupPage({
                 {isRotational && (
                   <Badge variant="outline">Rotational Ajo</Badge>
                 )}
+                {isSavings && (
+                  <Badge className="bg-emerald-600 text-white hover:bg-emerald-700">
+                    Accumulated Savings
+                  </Badge>
+                )}
               </div>
               <p className="text-muted-foreground">{members.length} members</p>
             </div>
@@ -358,7 +814,7 @@ export default async function GroupPage({
                   </Link>
                 </Button>
               )}
-              {!isRotational && (
+              {!isRotational && !isSavings && (
                 <Button asChild>
                   <Link href={`/groups/${groupData.id}/add-expense`}>
                     <PlusCircle className="mr-2 h-4 w-4" />
@@ -383,6 +839,30 @@ export default async function GroupPage({
               contributions={rotationalContributions}
               paymentClaims={rotationalPaymentClaims}
               orderHistory={rotationalOrderHistory}
+              defaults={rotationalDefaults}
+              reliabilityRecords={reliabilityRecords}
+              riskSummary={riskSummary}
+              myPayoutAccount={myPayoutAccount}
+              myPayoutAccounts={myPayoutAccounts}
+              registeredPayoutUserIds={registeredPayoutUserIds}
+              turnPayoutAccount={turnPayoutAccount}
+              payoutAccountAccessLogs={payoutAccountAccessLogs}
+              payoutAccessLogs={payoutAccessLogs}
+              commitmentDeclarations={commitmentDeclarations}
+              defaultResolutions={defaultResolutions}
+              pendingPayoutOtpRequests={pendingPayoutOtpRequests}
+            />
+          ) : isSavings && savingsPlan ? (
+            <SavingsGroupView
+              groupId={groupData.id}
+              groupName={groupData.name}
+              ownerId={groupData.owner_id}
+              currentUserId={currentUser.id}
+              isAdmin={isOwner}
+              plan={savingsPlan}
+              members={members}
+              contributions={savingsContributions}
+              withdrawals={savingsWithdrawals}
             />
           ) : (
           <div className="grid gap-8 lg:grid-cols-3">

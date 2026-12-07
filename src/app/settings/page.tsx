@@ -12,7 +12,7 @@ export default async function SettingsPage() {
 
   const { data: user } = await supabase
     .from('users')
-    .select('id, display_name, phone_number')
+    .select('*')
     .eq('auth_id', authUser.id)
     .single();
   
@@ -75,6 +75,7 @@ export default async function SettingsPage() {
             userId={user.id}
             initialDisplayName={user.display_name}
             initialPhoneNumber={user.phone_number}
+            initialShareHistory={(user as { share_contribution_history?: boolean | null }).share_contribution_history ?? true}
           />
         </div>
       </main>

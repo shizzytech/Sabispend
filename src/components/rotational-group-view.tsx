@@ -27,9 +27,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowRightLeft,
   ArrowUp,
   Bell,
   CalendarClock,
@@ -37,14 +39,20 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Eye,
   GripVertical,
   Handshake,
   History,
+  Landmark,
   Loader2,
   Lock,
+  MessageCircle,
+  Phone,
   Play,
+  Plus,
   RotateCcw,
   Save,
+  Scale,
   Send,
   ShieldCheck,
   Shuffle,
@@ -54,20 +62,33 @@ import {
   X,
 } from 'lucide-react';
 import {
+  accessActiveRoundPayoutAccount,
+  dispatchMemberPayoutOtp,
+  recordDefaultResolution,
+  requestPayoutChangeOtp,
+  revealOwnPayoutAccount,
+  setActiveCyclePayoutAccount,
   applyCommitmentDepositToDefault,
   changeActiveRotationalOrder,
   closeRotationalCycle,
   confirmRotationalSlot,
+  grantContributionGraceExtension,
   nominateRotationalGuarantor,
   payoutRotationalRound,
   recordCommitmentDeposit,
   recordRotationalContribution,
+  recordRotationalDefault,
   refundCommitmentDeposits,
+  registerPayoutAccount,
   replaceRotationalMember,
+  requestMemberSponsor,
+  respondToMemberSponsor,
   reviewRotationalPaymentClaim,
   saveRotationalOrder,
   startRotationalCycle,
   submitRotationalPaymentClaim,
+  updateDefaultResolution,
+  updateEarlySlotPolicy,
   verifyGuarantorManually,
 } from '@/app/actions';
 import {
@@ -77,8 +98,25 @@ import {
   getFrequencyNoun,
   type RotationalFrequency,
 } from '@/lib/rotational/schedule';
+import {
+  EARLY_SLOT_POLICY_OPTIONS,
+  evaluateEarlySlotEligibility,
+  getEarlySlotPolicyInfo,
+  normalizeEarlySlotCutoff,
+  type EarlySlotPolicy,
+} from '@/lib/rotational/early-eligibility';
+import {
+  buildResolutionTimeline,
+  deriveDefaultStage,
+  getDefaultPolicyDescription,
+  isStrictPayoutBlocked,
+  SIX_DEFAULT_STAGES,
+  type DefaultRecordStatus,
+  type DefaultRoundPolicy,
+} from '@/lib/rotational/default-stages';
 import { useToast } from '@/hooks/use-toast';
 import { buildWhatsAppUrl } from '@/lib/phone';
+import type { MemberReliabilityRecord } from '@/lib/rotational/reliability';
 import GentleReminderForm from '@/components/gentle-reminder-form';
 
 export type RotationalMember = {
@@ -94,6 +132,15 @@ export type RotationalCycle = {
   description?: string | null;
   contribution_amount: number;
   commitment_deposit_amount?: number | null;
+  protection_level?: 'trusted' | 'family_association' | 'enhanced' | null;
+  require_guarantor?: boolean | null;
+  grace_period_days?: number | null;
+  contact_window_days?: number | null;
+  late_fee_amount?: number | null;
+  default_round_policy?: DefaultRoundPolicy | null;
+  history_visibility?: 'consented_summary' | 'cycle_only' | 'hidden' | null;
+  early_slot_policy?: EarlySlotPolicy | null;
+  early_slot_cutoff?: number | null;
   frequency: RotationalFrequency;
   custom_interval_days?: number | null;
   start_date: string;
@@ -130,12 +177,16 @@ export type RotationalSlot = {
     | null;
   deposit_reference?: string | null;
   deposit_refunded_at?: string | null;
+  agreement_version?: string | null;
   guarantor_name?: string | null;
   guarantor_contact?: string | null;
   guarantor_status?: 'none' | 'pending_confirmation' | 'confirmed' | 'declined' | null;
   guarantor_terms_accepted?: boolean | null;
   guarantor_confirmed_at?: string | null;
   guarantor_token?: string | null;
+  sponsor_user_id?: string | null;
+  sponsor_status?: 'none' | 'requested' | 'confirmed' | 'declined' | null;
+  sponsor_confirmed_at?: string | null;
 };
 
 export type RotationalRound = {
@@ -169,6 +220,7 @@ export type RotationalContribution = {
   paid_at: string | null;
   payment_method: string | null;
   reference: string | null;
+  extended_deadline?: string | null;
 };
 
 export type RotationalPaymentClaim = {
@@ -191,6 +243,734 @@ export type RotationalOrderChange = {
   reason: string;
   created_at: string;
 };
+
+export type RotationalDefaultRecord = {
+  id: string;
+  round_id: string;
+  contribution_id: string;
+  user_id: string;
+  amount_owed: number;
+  late_fee_applied?: number | null;
+  grace_deadline: string | null;
+  status: DefaultRecordStatus;
+  notes: string | null;
+  created_at: string;
+  resolved_at: string | null;
+};
+
+export type MemberPayoutAccount = {
+  id?: string;
+  user_id: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  account_type?: string | null;
+  verification_status?: 'Pending' | 'Verified' | 'Unverified';
+  is_active?: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+  is_masked?: boolean;
+};
+
+export type DefaultResolutionRecord = {
+  id: string;
+  default_id: string;
+  resolution_type: 'Recovery' | 'Reserve' | 'Replacement' | 'Extension';
+  amount_resolved: number;
+  approved_by: string | null;
+  resolution_date: string;
+  notes: string | null;
+  created_at?: string | null;
+};
+
+export type StandardPayoutAccessLog = {
+  id: string;
+  payout_account_id: string;
+  accessed_by: string;
+  cycle_id: string;
+  round_id: string;
+  accessed_at: string;
+  access_reason: string;
+};
+
+export type PendingPayoutOtpRequest = {
+  id: string;
+  user_id: string;
+  group_id: string | null;
+  delivery_channel: string;
+  status: string;
+  created_at: string;
+  expires_at: string;
+};
+
+export type PayoutAccountAccessLog = {
+  id: string;
+  cycle_id: string;
+  round_id: string;
+  round_number: number;
+  group_id: string;
+  account_owner_user_id: string;
+  accessed_by_user_id: string;
+  accessor_role: 'admin' | 'member' | 'owner';
+  accessed_at: string;
+  revoked_at: string | null;
+};
+
+export type MemberCommitmentDeclaration = {
+  id?: string;
+  cycle_id: string;
+  user_id: string;
+  agreed_amount: number;
+  collection_position: number;
+  agreement_version: string;
+  accepted_at: string;
+};
+
+function maskAccountNumber(accountNumber: string): string {
+  const clean = (accountNumber || '').trim();
+  if (clean.length <= 4) return clean;
+  return `${'*'.repeat(Math.max(4, clean.length - 4))}${clean.slice(-4)}`;
+}
+
+function RegisterPayoutAccountDialog({
+  groupId,
+  cycleId,
+  existingAccount,
+  hasAnySavedAccounts,
+  addNew = false,
+  registeredPhoneNumber,
+  compact = false,
+}: {
+  groupId: string;
+  cycleId?: string;
+  existingAccount?: MemberPayoutAccount | null;
+  hasAnySavedAccounts?: boolean;
+  addNew?: boolean;
+  registeredPhoneNumber?: string | null;
+  compact?: boolean;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [isPending, startTransition] = React.useTransition();
+  const [isRevealingOwn, startRevealOwnTransition] = React.useTransition();
+  const [isRequestingOtp, startRequestOtpTransition] = React.useTransition();
+
+  const requiresAdditionalVerification = Boolean(hasAnySavedAccounts || existingAccount);
+  const editingAccount = addNew ? null : existingAccount;
+
+  const [revealedOwn, setRevealedOwn] = React.useState<MemberPayoutAccount | null>(null);
+  const [bankName, setBankName] = React.useState(editingAccount?.bank_name || '');
+  const [accountNumber, setAccountNumber] = React.useState('');
+  const [accountName, setAccountName] = React.useState(editingAccount?.account_name || '');
+  const [accountType, setAccountType] = React.useState(editingAccount?.account_type || 'Savings');
+
+  const [verificationPhone, setVerificationPhone] = React.useState('');
+  const [currentAccountLast4, setCurrentAccountLast4] = React.useState('');
+  const [otpCode, setOtpCode] = React.useState('');
+  const [otpRequestedNote, setOtpRequestedNote] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (open) {
+      setRevealedOwn(null);
+      setBankName(editingAccount?.bank_name || '');
+      // Do not prefill a masked string as an account number when editing an existing account.
+      setAccountNumber(
+        editingAccount && !editingAccount.is_masked && !editingAccount.account_number.includes('*')
+          ? editingAccount.account_number
+          : ''
+      );
+      setAccountName(editingAccount?.account_name || '');
+      setAccountType(editingAccount?.account_type || 'Savings');
+      setVerificationPhone('');
+      setCurrentAccountLast4('');
+      setOtpCode('');
+      setOtpRequestedNote(null);
+    }
+  }, [open, editingAccount]);
+
+  const handleRevealOwn = () => {
+    startRevealOwnTransition(async () => {
+      const res = await revealOwnPayoutAccount({ groupId });
+      if (res?.error || !res?.account) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not reveal account details',
+          description: res?.error || 'Unable to load your saved details.',
+        });
+        return;
+      }
+      setRevealedOwn(res.account);
+    });
+  };
+
+  const handleRequestOtp = () => {
+    startRequestOtpTransition(async () => {
+      const res = await requestPayoutChangeOtp({
+        groupId,
+        verificationPhone: verificationPhone || undefined,
+        currentAccountLast4,
+      });
+      if (res?.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Verification request blocked',
+          description: res.error,
+        });
+        return;
+      }
+      setOtpRequestedNote(
+        res?.message ||
+          'One-time verification code requested. Enter the 6-digit code once received.'
+      );
+      toast({
+        title: 'Verification Code Requested',
+        description: res?.message || 'Enter the 6-digit code to unlock saving your updated bank details.',
+      });
+      router.refresh();
+    });
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await registerPayoutAccount({
+        groupId,
+        cycleId,
+        accountId: editingAccount?.id,
+        addNew,
+        setAsActive: true,
+        bankName,
+        accountNumber,
+        accountName,
+        accountType: accountType || undefined,
+        ...(requiresAdditionalVerification
+          ? {
+              verificationPhone: verificationPhone || undefined,
+              currentAccountLast4,
+              otpCode,
+            }
+          : {}),
+      });
+      if (res?.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not save bank details',
+          description: res.error,
+        });
+        return;
+      }
+      toast({
+        title: addNew
+          ? 'Additional Payout Account Saved'
+          : existingAccount
+          ? 'Payout Account Updated'
+          : 'Payout Account Registered',
+        description:
+          res?.message ||
+          'Your payout account has been encrypted and registered successfully.',
+      });
+      setOpen(false);
+      router.refresh();
+    });
+  };
+
+  const phoneHint = registeredPhoneNumber
+    ? `ending in ${registeredPhoneNumber.slice(-4)}`
+    : null;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant={existingAccount && !addNew ? 'outline' : 'default'}
+          size="sm"
+          className={compact ? 'h-7 px-2 text-xs' : ''}
+        >
+          {addNew ? <Plus className="h-3.5 w-3.5 mr-1.5" /> : <Landmark className="h-3.5 w-3.5 mr-1.5" />}
+          {addNew
+            ? 'Add Saved Account'
+            : existingAccount
+            ? 'View / Update Payout Account'
+            : 'Register Payout Account'}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+        <form onSubmit={handleSave} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Landmark className="h-5 w-5 text-primary" />
+              {addNew
+                ? 'Add Another Saved Payout Account'
+                : existingAccount
+                ? 'Your Saved & Verified Payout Account'
+                : 'Register Payout Account'}
+            </DialogTitle>
+            <DialogDescription>
+              {requiresAdditionalVerification
+                ? 'Your bank details are encrypted before storage. Adding or changing a payout account requires identity and one-time verification code confirmation.'
+                : 'Save the bank details where your contribution payout should be sent. Bank details are encrypted at rest.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="rounded-md border border-primary/25 bg-primary/5 p-3 text-xs text-muted-foreground flex items-start gap-2">
+            <Lock className="h-4 w-4 text-primary flex-shrink-0 mt-0.5" />
+            <span>
+              <strong>Encrypted &amp; Private:</strong> Bank account numbers are AES-256-GCM encrypted before storage, never sent unmasked in public queries, and stay hidden from Admins/members until your scheduled collection turn.
+            </span>
+          </div>
+
+          {existingAccount && (
+            <div className="rounded-md border bg-muted/30 p-3 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">Currently Saved Account</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={isRevealingOwn}
+                  onClick={() => {
+                    if (revealedOwn) {
+                      setRevealedOwn(null);
+                    } else {
+                      handleRevealOwn();
+                    }
+                  }}
+                >
+                  {isRevealingOwn ? (
+                    <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5 mr-1" />
+                  )}
+                  {revealedOwn ? 'Hide Full Number' : 'View My Full Details'}
+                </Button>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <span className="text-muted-foreground">Bank:</span>
+                <span className="text-right font-medium">
+                  {revealedOwn?.bank_name || existingAccount.bank_name}
+                </span>
+                <span className="text-muted-foreground">Account Number:</span>
+                <span className="text-right font-mono font-semibold">
+                  {revealedOwn?.account_number || maskAccountNumber(existingAccount.account_number)}
+                </span>
+                <span className="text-muted-foreground">Account Name:</span>
+                <span className="text-right font-medium">
+                  {revealedOwn?.account_name || existingAccount.account_name}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {requiresAdditionalVerification && (
+            <div className="rounded-md border border-amber-500/30 bg-amber-50/50 dark:bg-amber-950/20 p-3 space-y-3 text-xs">
+              <p className="font-semibold text-foreground flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4 text-amber-600" />
+                Additional Verification Required to Change Bank Details
+              </p>
+              {registeredPhoneNumber && (
+                <div className="space-y-1">
+                  <Label htmlFor="verify-payout-phone">
+                    Registered Phone Number ({phoneHint})
+                  </Label>
+                  <Input
+                    id="verify-payout-phone"
+                    placeholder="Enter your registered WhatsApp/phone number"
+                    value={verificationPhone}
+                    onChange={(e) => setVerificationPhone(e.target.value)}
+                    required
+                  />
+                </div>
+              )}
+              <div className="space-y-1">
+                <Label htmlFor="verify-current-last4">
+                  Last 4 Digits of Current Account Number
+                </Label>
+                <Input
+                  id="verify-current-last4"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="e.g. 6789"
+                  value={currentAccountLast4}
+                  onChange={(e) => setCurrentAccountLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  required
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isRequestingOtp || currentAccountLast4.length !== 4}
+                  onClick={handleRequestOtp}
+                >
+                  {isRequestingOtp && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+                  Send 6-Digit Verification Code
+                </Button>
+              </div>
+              {otpRequestedNote && (
+                <p className="text-[11px] text-primary bg-primary/5 rounded p-2 border border-primary/20">
+                  {otpRequestedNote}
+                </p>
+              )}
+              <div className="space-y-1">
+                <Label htmlFor="verify-payout-otp">One-Time Verification Code (6 Digits)</Label>
+                <Input
+                  id="verify-payout-otp"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="Enter 6-digit code"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  required
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="payout-bank-name">
+                {existingAccount ? 'New Bank Name' : 'Bank Name'}
+              </Label>
+              <Input
+                id="payout-bank-name"
+                placeholder="e.g. Access Bank"
+                value={bankName}
+                onChange={(e) => setBankName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="payout-account-number">
+                {existingAccount ? 'New Account Number' : 'Account Number'}
+              </Label>
+              <Input
+                id="payout-account-number"
+                inputMode="numeric"
+                placeholder="e.g. 0123456789"
+                value={accountNumber}
+                onChange={(e) => setAccountNumber(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="payout-account-name">
+                {existingAccount ? 'New Account Name' : 'Account Name'}
+              </Label>
+              <Input
+                id="payout-account-name"
+                placeholder="e.g. Tolu Lope"
+                value={accountName}
+                onChange={(e) => setAccountName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="payout-account-type">Account Type (Optional)</Label>
+              <Select value={accountType} onValueChange={setAccountType}>
+                <SelectTrigger id="payout-account-type">
+                  <SelectValue placeholder="Select account type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Savings">Savings</SelectItem>
+                  <SelectItem value="Current">Current</SelectItem>
+                  <SelectItem value="Wallet / Mobile Money">Wallet / Mobile Money</SelectItem>
+                  <SelectItem value="Other">Other</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={isPending || (requiresAdditionalVerification && otpCode.length !== 6)}
+            >
+              {isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+              {addNew
+                ? 'Verify & Add Account'
+                : existingAccount
+                ? 'Verify & Update Bank Details'
+                : 'Save Bank Details'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SwitchActivePayoutDialog({
+  groupId,
+  cycleId,
+  account,
+  registeredPhoneNumber,
+}: {
+  groupId: string;
+  cycleId: string;
+  account: MemberPayoutAccount;
+  registeredPhoneNumber?: string | null;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [isPending, startTransition] = React.useTransition();
+  const [isRequestingOtp, startRequestOtpTransition] = React.useTransition();
+  const [verificationPhone, setVerificationPhone] = React.useState('');
+  const [currentAccountLast4, setCurrentAccountLast4] = React.useState('');
+  const [otpCode, setOtpCode] = React.useState('');
+  const [otpNote, setOtpNote] = React.useState<string | null>(null);
+
+  const handleRequestOtp = () => {
+    startRequestOtpTransition(async () => {
+      const res = await requestPayoutChangeOtp({
+        groupId,
+        verificationPhone: verificationPhone || undefined,
+        currentAccountLast4,
+      });
+      if (res?.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not request code',
+          description: res.error,
+        });
+        return;
+      }
+      setOtpNote(res?.message || 'Verification code requested.');
+    });
+  };
+
+  const handleConfirmSwitch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!account.id) return;
+    startTransition(async () => {
+      const res = await setActiveCyclePayoutAccount({
+        groupId,
+        cycleId,
+        accountId: account.id!,
+        verificationPhone: verificationPhone || undefined,
+        currentAccountLast4,
+        otpCode,
+      });
+      if (res?.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not activate account',
+          description: res.error,
+        });
+        return;
+      }
+      toast({
+        title: 'Active Cycle Account Updated',
+        description: `${account.bank_name} (${maskAccountNumber(account.account_number)}) is now your active payout destination for this cycle.`,
+      });
+      setOpen(false);
+      router.refresh();
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
+          <ArrowRightLeft className="h-3 w-3 mr-1" />
+          Set Active for Cycle
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleConfirmSwitch} className="space-y-3 text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-base">Activate Saved Account for Cycle</DialogTitle>
+            <DialogDescription>
+              Confirm switching your active cycle payout account to{' '}
+              <strong>
+                {account.bank_name} ({maskAccountNumber(account.account_number)})
+              </strong>
+              .
+            </DialogDescription>
+          </DialogHeader>
+          {registeredPhoneNumber && (
+            <div className="space-y-1">
+              <Label>Registered Phone Number (ending in {registeredPhoneNumber.slice(-4)})</Label>
+              <Input
+                value={verificationPhone}
+                onChange={(e) => setVerificationPhone(e.target.value)}
+                placeholder="Enter registered phone"
+                required
+              />
+            </div>
+          )}
+          <div className="space-y-1">
+            <Label>Last 4 Digits of Any Currently Saved Account</Label>
+            <Input
+              inputMode="numeric"
+              maxLength={4}
+              value={currentAccountLast4}
+              onChange={(e) => setCurrentAccountLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="e.g. 6789"
+              required
+            />
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isRequestingOtp || currentAccountLast4.length !== 4}
+            onClick={handleRequestOtp}
+          >
+            {isRequestingOtp && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+            Send 6-Digit OTP
+          </Button>
+          {otpNote && <p className="text-primary bg-primary/5 rounded p-2">{otpNote}</p>}
+          <div className="space-y-1">
+            <Label>6-Digit Verification Code</Label>
+            <Input
+              inputMode="numeric"
+              maxLength={6}
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="Enter 6-digit code"
+              required
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isPending || otpCode.length !== 6}>
+              {isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+              Confirm Active Account
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RecordDefaultResolutionDialog({
+  groupId,
+  defaultRecord,
+  memberName,
+}: {
+  groupId: string;
+  defaultRecord: RotationalDefaultRecord;
+  memberName: string;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [isPending, startTransition] = React.useTransition();
+  const [resolutionType, setResolutionType] = React.useState<
+    'Recovery' | 'Reserve' | 'Replacement' | 'Extension'
+  >('Recovery');
+  const [amountResolved, setAmountResolved] = React.useState(
+    String(Math.max(0, Number(defaultRecord.amount_owed || 0)))
+  );
+  const [notes, setNotes] = React.useState('');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await recordDefaultResolution({
+        groupId,
+        defaultId: defaultRecord.id,
+        resolutionType,
+        amountResolved: Number(amountResolved || 0),
+        notes: notes || undefined,
+      });
+      if (res?.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not record resolution',
+          description: res.error,
+        });
+        return;
+      }
+      toast({
+        title: 'Default Resolution Recorded',
+        description: `${resolutionType} resolution logged for ${memberName}.`,
+      });
+      setOpen(false);
+      router.refresh();
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
+          <Scale className="h-3.5 w-3.5 mr-1" />
+          Log Resolution
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+          <DialogHeader>
+            <DialogTitle className="text-base">Record Default Resolution</DialogTitle>
+            <DialogDescription>
+              Document how {memberName}&apos;s default (₦{Number(defaultRecord.amount_owed).toLocaleString()}) is being resolved.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1">
+            <Label>Resolution Type</Label>
+            <Select
+              value={resolutionType}
+              onValueChange={(v) =>
+                setResolutionType(v as 'Recovery' | 'Reserve' | 'Replacement' | 'Extension')
+              }
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Recovery">Recovery</SelectItem>
+                <SelectItem value="Reserve">Reserve</SelectItem>
+                <SelectItem value="Replacement">Replacement</SelectItem>
+                <SelectItem value="Extension">Extension</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label>Amount Resolved (₦)</Label>
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              value={amountResolved}
+              onChange={(e) => setAmountResolved(e.target.value)}
+              required
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>Explanation / Notes</Label>
+            <Input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="e.g. Member transferred overdue installment via NIP"
+              required
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isPending}>
+              {isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+              Save Resolution
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function getInitials(name: string | null) {
   return name?.split(' ').map((n) => n[0]).join('') || 'U';
@@ -217,6 +997,157 @@ function formatPeriodHeading(dateISO: string, frequency: RotationalFrequency): s
     return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   }
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+const CONTRIBUTION_AGREEMENT_VERSION = 'v2.0';
+
+const ROTATIONAL_COMMITMENT_DECLARATIONS = [
+  'I agree to contribute the agreed amount throughout the entire contribution cycle.',
+  'Receiving my collection does not cancel my remaining contribution obligations.',
+  'I understand that failure to contribute may delay subsequent payouts.',
+  'I understand that my outstanding obligations will remain recorded if I default or leave the group.',
+  "I agree to the group's late-payment and default-resolution procedures.",
+] as const;
+
+function getProtectionSummary(cycle: RotationalCycle) {
+  const level = cycle.protection_level || (Number(cycle.commitment_deposit_amount || 0) > 0 ? 'enhanced' : 'family_association');
+  if (level === 'trusted') {
+    return {
+      title: 'Trusted Group',
+      description:
+        'No commitment deposit · No guarantor required · Agreement accepted · All contributions tracked · Late reminders enabled.',
+    };
+  }
+  if (level === 'enhanced') {
+    return {
+      title: 'Additional Financial Protection',
+      description: cycle.require_guarantor
+        ? 'Commitment deposit required · Compulsory confirmed guarantor · Documented default procedures.'
+        : 'Commitment deposit required · Optional guarantors · Documented default procedures.',
+    };
+  }
+  return {
+    title: 'Family, Friends & Association',
+    description:
+      'Admin invites members · Members approve order & rules before start · No compulsory deposit · Shared history visible to all.',
+  };
+}
+
+const CONTRIBUTION_AGREEMENT_CLAUSES = [
+  'Every member must continue contributing even after collecting their payout.',
+  'A member cannot simply stop contributing after receiving their money.',
+  'Late payments may attract consequences agreed upon by the group.',
+  "A member cannot withdraw without following the group's withdrawal and replacement procedures.",
+  'Outstanding obligations remain recorded even if a member leaves the group.',
+  'The Admin cannot arbitrarily change collection positions after the cycle starts.',
+  "Disputes must follow the group's agreed resolution process.",
+] as const;
+
+function ContributionAgreementTerms({
+  groupName,
+  contributionAmount,
+  frequencyNoun,
+  frequencyLabel,
+  totalMembers,
+  durationLabel,
+  poolAmount,
+  assignedPosition,
+  expectedCollectionLabel,
+  agreementVersion,
+  acceptedAt,
+}: {
+  groupName: string;
+  contributionAmount: number;
+  frequencyNoun: string;
+  frequencyLabel: string;
+  totalMembers: number;
+  durationLabel: string;
+  poolAmount: number;
+  assignedPosition: number;
+  expectedCollectionLabel: string;
+  agreementVersion?: string | null;
+  acceptedAt?: string | null;
+}) {
+  return (
+    <div className="space-y-4 text-xs sm:text-sm">
+      <div className="rounded-md border overflow-hidden bg-background">
+        <div className="bg-muted/50 px-3 py-2 font-semibold text-xs uppercase tracking-wider text-muted-foreground border-b flex flex-wrap items-center justify-between gap-2">
+          <span>{groupName} Contribution Agreement · &quot;Collect your turn, honour your commitment.&quot;</span>
+          <span>Version: {agreementVersion || CONTRIBUTION_AGREEMENT_VERSION}</span>
+        </div>
+        <table className="w-full text-xs sm:text-sm">
+          <tbody className="divide-y">
+            <tr>
+              <td className="py-2 px-3 text-muted-foreground">{frequencyNoun} Contribution</td>
+              <td className="py-2 px-3 text-right font-semibold">
+                ₦{contributionAmount.toLocaleString()}
+              </td>
+            </tr>
+            <tr>
+              <td className="py-2 px-3 text-muted-foreground">Total Members</td>
+              <td className="py-2 px-3 text-right font-semibold">{totalMembers}</td>
+            </tr>
+            <tr>
+              <td className="py-2 px-3 text-muted-foreground">Expected Duration</td>
+              <td className="py-2 px-3 text-right font-semibold">{durationLabel}</td>
+            </tr>
+            <tr>
+              <td className="py-2 px-3 text-muted-foreground">Collection Amount</td>
+              <td className="py-2 px-3 text-right font-semibold text-primary">
+                ₦{poolAmount.toLocaleString()}
+              </td>
+            </tr>
+            <tr>
+              <td className="py-2 px-3 text-muted-foreground">Contribution Frequency</td>
+              <td className="py-2 px-3 text-right font-semibold">{frequencyLabel}</td>
+            </tr>
+            <tr>
+              <td className="py-2 px-3 text-muted-foreground">Assigned Position</td>
+              <td className="py-2 px-3 text-right font-semibold">
+                {formatOrdinal(assignedPosition)}
+              </td>
+            </tr>
+            <tr>
+              <td className="py-2 px-3 text-muted-foreground">Expected Collection</td>
+              <td className="py-2 px-3 text-right font-semibold">{expectedCollectionLabel}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div className="rounded-md border border-primary/30 bg-primary/5 p-3 text-xs space-y-1.5">
+        <p className="font-semibold text-primary">Rotational Contribution Commitment Declaration</p>
+        <ul className="list-disc pl-4 space-y-1 text-foreground">
+          {ROTATIONAL_COMMITMENT_DECLARATIONS.map((statement, idx) => (
+            <li key={idx}>{statement}</li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="rounded-md border border-amber-500/40 bg-amber-50 p-3 text-xs text-amber-950 space-y-1.5">
+        <p className="font-semibold">Binding Group Participation Terms:</p>
+        <ol className="list-decimal pl-4 space-y-1">
+          {CONTRIBUTION_AGREEMENT_CLAUSES.map((clause, idx) => (
+            <li key={idx}>{clause}</li>
+          ))}
+        </ol>
+        <div className="mt-2 pt-2 border-t border-amber-500/30 text-[11px] space-y-1">
+          <p className="font-semibold">
+            Platform Risk &amp; Limitation Notice (Commitment · Transparency · Protection):
+          </p>
+          <p>
+            These controls discourage default and make accountability easier, but they do not guarantee that a member who has already collected will repay. A digital agreement and reputation record are not substitutes for enforceable security or actual funds. All notices remain factual and restricted to authorised group participants.
+          </p>
+        </div>
+        {acceptedAt && (
+          <p className="pt-1 font-medium text-primary">
+            ✓ Accepted electronically on {new Date(acceptedAt).toLocaleString()} (Agreement{' '}
+            {agreementVersion || CONTRIBUTION_AGREEMENT_VERSION})
+          </p>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function SubmitPaymentClaimDialog({
@@ -453,6 +1384,9 @@ function RecordRotationalContributionDialog({
   );
   const [amount, setAmount] = React.useState(String(remaining));
   const [paymentMethod, setPaymentMethod] = React.useState('bank_transfer');
+  const [documentedFundingSource, setDocumentedFundingSource] = React.useState<
+    'verified_bank_receipt' | 'verified_cash_witnessed' | 'verified_pos_ussd' | 'funded_exception'
+  >('verified_bank_receipt');
   const [reference, setReference] = React.useState('');
 
   React.useEffect(() => {
@@ -461,9 +1395,20 @@ function RecordRotationalContributionDialog({
     }
   }, [open, remaining]);
 
+  const minRefLength = documentedFundingSource === 'funded_exception' ? 10 : 5;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const numericAmount = parseFloat(amount);
+
+    if (reference.trim().length < minRefLength) {
+      toast({
+        variant: 'destructive',
+        title: 'Verification proof required',
+        description: `Enter a verifiable payment reference or documented funded exception note (at least ${minRefLength} characters).`,
+      });
+      return;
+    }
 
     startTransition(async () => {
       const res = await recordRotationalContribution({
@@ -472,6 +1417,7 @@ function RecordRotationalContributionDialog({
         amount: numericAmount,
         paymentMethod,
         reference,
+        documentedFundingSource,
       });
 
       if (res.error) {
@@ -537,21 +1483,57 @@ function RecordRotationalContributionDialog({
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="rot-ref">Reference (Optional)</Label>
+            <Label htmlFor="rot-funding-source">Verified Funding Proof</Label>
+            <Select
+              value={documentedFundingSource}
+              onValueChange={(v) => setDocumentedFundingSource(v as typeof documentedFundingSource)}
+            >
+              <SelectTrigger id="rot-funding-source">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="verified_bank_receipt">
+                  Verified Bank Transfer Receipt
+                </SelectItem>
+                <SelectItem value="verified_cash_witnessed">
+                  Verified Cash Handover (Witnessed Receipt)
+                </SelectItem>
+                <SelectItem value="verified_pos_ussd">
+                  Verified POS / USSD / Mobile Money Receipt
+                </SelectItem>
+                <SelectItem value="funded_exception">
+                  Documented &amp; Funded Exception (Min 10-char proof)
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="rot-ref">
+              Payment Reference / Documented Proof (Required)
+            </Label>
             <Input
               id="rot-ref"
-              placeholder="e.g. Transfer ref or receipt"
+              placeholder={
+                documentedFundingSource === 'funded_exception'
+                  ? 'Document the funded exception source & reference (min 10 chars)'
+                  : 'e.g. GTB-TRF-20270107-091 (min 5 chars)'
+              }
               value={reference}
               onChange={(e) => setReference(e.target.value)}
+              minLength={minRefLength}
+              required
             />
           </div>
+          <p className="rounded border border-amber-500/30 bg-amber-50 p-2 text-[11px] text-amber-950">
+            <strong>Non-Negotiable Rule:</strong> No Admin (including the group creator) can manually mark an unpaid contribution as paid without a verifiable payment reference and funded source. All entries are logged permanently.
+          </p>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={isPending}>
+            <Button type="submit" disabled={isPending || reference.trim().length < minRefLength}>
               {isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
-              Save Contribution
+              Save Verified Contribution
             </Button>
           </DialogFooter>
         </form>
@@ -585,6 +1567,7 @@ function PayoutRoundDialog({
   const [paymentDate, setPaymentDate] = React.useState(() => new Date().toISOString().split('T')[0]);
   const [reference, setReference] = React.useState('');
   const [proofUrl, setProofUrl] = React.useState('');
+  const [fundedExceptionConfirmed, setFundedExceptionConfirmed] = React.useState(false);
   const [isPending, startTransition] = React.useTransition();
 
   React.useEffect(() => {
@@ -593,8 +1576,9 @@ function PayoutRoundDialog({
     );
   }, [round.id, round.expected_total, totalCollected, requireFullCollection]);
 
+  const isUnderfunded = totalCollected < Number(round.expected_total) - 0.01;
   const canPayout = requireFullCollection
-    ? totalCollected >= Number(round.expected_total) - 0.01
+    ? !isUnderfunded
     : totalCollected > 0.01;
 
   const handlePayout = (e: React.FormEvent) => {
@@ -608,6 +1592,15 @@ function PayoutRoundDialog({
       });
       return;
     }
+    if (isUnderfunded && (!fundedExceptionConfirmed || reference.trim().length < 10)) {
+      toast({
+        variant: 'destructive',
+        title: 'Documented funded exception required',
+        description:
+          'Authorizing an underfunded payout requires confirming a documented & funded exception (minimum 10 characters).',
+      });
+      return;
+    }
 
     startTransition(async () => {
       const res = await payoutRotationalRound({
@@ -617,6 +1610,7 @@ function PayoutRoundDialog({
         paymentDate,
         reference,
         proofUrl,
+        fundedExceptionConfirmed,
       });
 
       if (res.error) {
@@ -684,14 +1678,38 @@ function PayoutRoundDialog({
             </div>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="payout-ref">Payment Reference</Label>
+            <Label htmlFor="payout-ref">
+              {isUnderfunded ? 'Documented Funded Exception Note (Required)' : 'Payment Reference'}
+            </Label>
             <Input
               id="payout-ref"
-              placeholder="e.g. NIP/20270107/00124"
+              placeholder={
+                isUnderfunded
+                  ? 'Document exact funded exception & source (min 10 chars)'
+                  : 'e.g. NIP/20270107/00124'
+              }
               value={reference}
               onChange={(e) => setReference(e.target.value)}
+              minLength={isUnderfunded ? 10 : undefined}
+              required={isUnderfunded}
             />
           </div>
+          {isUnderfunded && (
+            <div className="rounded border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive space-y-2">
+              <p className="font-semibold">Non-Negotiable Rule: Underfunded Payout Exception</p>
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="funded-exception-check"
+                  checked={fundedExceptionConfirmed}
+                  onCheckedChange={(v) => setFundedExceptionConfirmed(v === true)}
+                  className="mt-0.5"
+                />
+                <Label htmlFor="funded-exception-check" className="text-xs leading-snug cursor-pointer">
+                  I confirm this partial disbursement is backed exclusively by verified collected funds and an agreed documented exception.
+                </Label>
+              </div>
+            </div>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="payout-proof">Proof of Payment (Optional URL or Note)</Label>
             <Input
@@ -705,7 +1723,13 @@ function PayoutRoundDialog({
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={isPending}>
+            <Button
+              type="submit"
+              disabled={
+                isPending ||
+                (isUnderfunded && (!fundedExceptionConfirmed || reference.trim().length < 10))
+              }
+            >
               {isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
               Confirm Payout
             </Button>
@@ -720,10 +1744,12 @@ function ChangeActiveOrderDialog({
   groupId,
   slots,
   memberMap,
+  currentRound = 1,
 }: {
   groupId: string;
   slots: RotationalSlot[];
   memberMap: Map<string, RotationalMember>;
+  currentRound?: number;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -739,8 +1765,13 @@ function ChangeActiveOrderDialog({
   }, [open, slots]);
 
   const lockedSet = React.useMemo(
-    () => new Set(slots.filter((s) => s.has_collected).map((s) => s.user_id)),
-    [slots]
+    () =>
+      new Set(
+        slots
+          .filter((s) => s.has_collected || s.slot_order <= currentRound)
+          .map((s) => s.user_id)
+      ),
+    [slots, currentRound]
   );
 
   const move = (index: number, dir: -1 | 1) => {
@@ -789,13 +1820,14 @@ function ChangeActiveOrderDialog({
         <DialogHeader>
           <DialogTitle>Update Active Collection Order</DialogTitle>
           <DialogDescription>
-            Already-collected turns are locked. Changes to remaining rounds are permanently logged with your reason.
+            Already-collected and active/scheduled current turns cannot be transferred even during a default. Changes to future rounds are permanently logged.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <ul className="space-y-1.5 max-h-60 overflow-y-auto">
             {orderIds.map((userId, index) => {
               const m = memberMap.get(userId);
+              const slotRec = slots.find((s) => s.user_id === userId);
               const isLocked = lockedSet.has(userId);
               return (
                 <li
@@ -804,7 +1836,11 @@ function ChangeActiveOrderDialog({
                 >
                   <span>
                     <strong>#{index + 1}</strong> {m?.display_name || 'Member'}{' '}
-                    {isLocked && <span className="text-xs text-muted-foreground">(Collected)</span>}
+                    {isLocked && (
+                      <span className="text-xs text-muted-foreground">
+                        ({slotRec?.has_collected ? 'Collected' : 'Protected Current Turn'})
+                      </span>
+                    )}
                   </span>
                   {!isLocked && (
                     <div className="flex items-center gap-1">
@@ -868,12 +1904,14 @@ function ReplaceMemberDialog({
   members,
   memberMap,
   remainingByUser,
+  contributedByUser,
 }: {
   groupId: string;
   slots: RotationalSlot[];
   members: RotationalMember[];
   memberMap: Map<string, RotationalMember>;
   remainingByUser: Map<string, number>;
+  contributedByUser?: Map<string, number>;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -881,6 +1919,11 @@ function ReplaceMemberDialog({
   const [outgoingUserId, setOutgoingUserId] = React.useState('');
   const [replacementUserId, setReplacementUserId] = React.useState('');
   const [agreementNote, setAgreementNote] = React.useState('');
+  const [previousContributionsSettlement, setPreviousContributionsSettlement] =
+    React.useState('');
+  const [postPayoutScope, setPostPayoutScope] = React.useState<
+    'future_rounds_only' | 'agreed_full_transfer'
+  >('future_rounds_only');
   const [acceptPostPayoutTransfer, setAcceptPostPayoutTransfer] = React.useState(false);
   const [isPending, startTransition] = React.useTransition();
 
@@ -891,8 +1934,11 @@ function ReplaceMemberDialog({
   );
 
   const selectedSlot = slots.find((s) => s.user_id === outgoingUserId);
+  const outgoingPaid = outgoingUserId ? contributedByUser?.get(outgoingUserId) || 0 : 0;
   const outgoingRemaining = outgoingUserId ? remainingByUser.get(outgoingUserId) || 0 : 0;
-  const requiresPostPayoutAck = Boolean(selectedSlot?.has_collected && outgoingRemaining > 0);
+  const isSituationB = Boolean(selectedSlot?.has_collected);
+  const requiresPostPayoutAck = Boolean(isSituationB && outgoingRemaining > 0);
+  const requiresSituationASettlement = Boolean(selectedSlot && !isSituationB && outgoingPaid > 0);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -903,6 +1949,8 @@ function ReplaceMemberDialog({
         replacementUserId,
         agreementNote,
         acceptPostPayoutTransfer,
+        previousContributionsSettlement: previousContributionsSettlement.trim() || undefined,
+        postPayoutScope: isSituationB ? postPayoutScope : undefined,
       });
 
       if (res.error) {
@@ -914,9 +1962,13 @@ function ReplaceMemberDialog({
       } else {
         toast({
           title: 'Member Replacement Recorded',
-          description: 'Documented replacement and obligation transfer saved in audit history.',
+          description: res.preservedDebtAmount
+            ? `Replacement saved. ₦${Number(res.preservedDebtAmount).toLocaleString()} in existing obligations stays permanently preserved on the outgoing member.`
+            : 'Documented replacement saved in permanent group audit history.',
         });
         setAgreementNote('');
+        setPreviousContributionsSettlement('');
+        setPostPayoutScope('future_rounds_only');
         setAcceptPostPayoutTransfer(false);
         setOpen(false);
         router.refresh();
@@ -984,18 +2036,61 @@ function ReplaceMemberDialog({
               </Select>
             </div>
 
+            {selectedSlot && !isSituationB && (
+              <div className="rounded-md border border-primary/30 bg-primary/5 p-3 text-xs space-y-2">
+                <p className="font-semibold text-primary">
+                  Situation A: Outgoing Member Has Not Collected Yet
+                </p>
+                <p className="text-muted-foreground">
+                  Prior contributions paid: <strong>₦{outgoingPaid.toLocaleString()}</strong>. The uncollected payout slot transfers to the replacement member, subject to group agreement on settling prior contributions.
+                </p>
+                {requiresSituationASettlement && (
+                  <div className="space-y-1">
+                    <Label htmlFor="prior-settlement" className="text-xs">
+                      How Prior ₦{outgoingPaid.toLocaleString()} Contributions Will Be Settled (Required)
+                    </Label>
+                    <Input
+                      id="prior-settlement"
+                      placeholder="e.g. Refunded upon cycle close / credited by replacement directly"
+                      value={previousContributionsSettlement}
+                      onChange={(e) => setPreviousContributionsSettlement(e.target.value)}
+                      required
+                      minLength={8}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             {requiresPostPayoutAck && (
-              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive space-y-2">
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive space-y-2.5">
                 <p className="font-semibold flex items-center gap-1.5">
                   <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
-                  Outgoing Member Already Collected
+                  Situation B: Outgoing Member Already Collected
                 </p>
                 <p>
-                  This member has already received their round payout and still owes{' '}
-                  <strong>₦{outgoingRemaining.toLocaleString()}</strong>. Their past payout and paid
-                  records remain permanently locked; only open unpaid obligations transfer to the
-                  replacement member.
+                  Replacing this member does <strong>not</strong> erase their existing ₦
+                  {outgoingRemaining.toLocaleString()} obligations. Records remain preserved for group administrators.
                 </p>
+                <div className="space-y-1">
+                  <Label className="text-xs text-destructive">Replacement Obligation Scope</Label>
+                  <Select
+                    value={postPayoutScope}
+                    onValueChange={(v) => setPostPayoutScope(v as typeof postPayoutScope)}
+                  >
+                    <SelectTrigger className="h-8 text-xs bg-background text-foreground">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="future_rounds_only">
+                        Future Rounds Only — Existing arrears stay permanently on outgoing member (Recommended)
+                      </SelectItem>
+                      <SelectItem value="agreed_full_transfer">
+                        Agreed Transfer — Replacement assumes open unpaid rounds via signed settlement
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
                 <div className="flex items-start gap-2 pt-1">
                   <Checkbox
                     id="post-payout-transfer-ack"
@@ -1007,8 +2102,9 @@ function ReplaceMemberDialog({
                     htmlFor="post-payout-transfer-ack"
                     className="text-xs leading-snug cursor-pointer text-destructive"
                   >
-                    Confirmed: Replacement agrees to assume all ₦{outgoingRemaining.toLocaleString()}{' '}
-                    of remaining unpaid contributions.
+                    {postPayoutScope === 'future_rounds_only'
+                      ? 'Confirmed: Replacement accepts clearly defined future rounds only; outgoing member remains responsible for existing unpaid/defaulted obligations.'
+                      : `Confirmed: Valid settlement agreement exists where replacement assumes all ₦${outgoingRemaining.toLocaleString()} in remaining unpaid rounds.`}
                   </Label>
                 </div>
               </div>
@@ -1052,7 +2148,8 @@ function ReplaceMemberDialog({
                   isPending ||
                   !outgoingUserId ||
                   !replacementUserId ||
-                  (requiresPostPayoutAck && !acceptPostPayoutTransfer)
+                  (requiresPostPayoutAck && !acceptPostPayoutTransfer) ||
+                  (requiresSituationASettlement && previousContributionsSettlement.trim().length < 8)
                 }
               >
                 {isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
@@ -1061,6 +2158,122 @@ function ReplaceMemberDialog({
             </DialogFooter>
           </form>
         )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MemberReliabilityDialog({
+  memberName,
+  isSelf,
+  record,
+}: {
+  memberName: string;
+  isSelf: boolean;
+  record?: MemberReliabilityRecord;
+}) {
+  const stats: MemberReliabilityRecord = record || {
+    userId: '',
+    completedCycles: 0,
+    totalContributions: 0,
+    onTimePayments: 0,
+    latePayments: 0,
+    unresolvedDefaults: 0,
+    defaultedCycles: 0,
+    currentOutstanding: 0,
+    label: 'New Member',
+  };
+
+  const badgeClass =
+    stats.label === 'Completed Contributor' || stats.label === 'Consistent Contributor'
+      ? 'text-primary border-primary/30 bg-primary/5'
+      : stats.label === 'Active Contributor'
+      ? 'border-blue-500/40 bg-blue-50 text-blue-700'
+      : stats.label === 'Has Unresolved Contributions'
+      ? 'border-amber-500/40 bg-amber-50 text-amber-800'
+      : '';
+
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-80 ${
+            badgeClass || 'bg-muted/60 text-muted-foreground'
+          }`}
+          title="View verified transaction contribution record"
+        >
+          {stats.label}
+        </button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {isSelf ? 'Your' : `${memberName} –`} Contribution Record
+          </DialogTitle>
+          <DialogDescription>
+            Factual rotational contribution history derived strictly from verified transactions across SabiSpend.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3.5 py-2.5 text-sm">
+            <span className="font-semibold">{isSelf ? 'You' : memberName}</span>
+            <Badge variant="outline" className={badgeClass}>
+              {stats.label}
+            </Badge>
+          </div>
+
+          <div className="rounded-md border overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-xs uppercase text-muted-foreground border-b">
+                <tr className="text-left">
+                  <th className="py-2 px-3">Metric</th>
+                  <th className="py-2 px-3 text-right">Record</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                <tr>
+                  <td className="py-2 px-3 text-muted-foreground">
+                    Completed Contribution Cycles
+                  </td>
+                  <td className="py-2 px-3 text-right font-semibold">{stats.completedCycles}</td>
+                </tr>
+                <tr>
+                  <td className="py-2 px-3 text-muted-foreground">Total Contributions</td>
+                  <td className="py-2 px-3 text-right font-semibold text-primary">
+                    ₦{stats.totalContributions.toLocaleString()}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2 px-3 text-muted-foreground">On-time Payments</td>
+                  <td className="py-2 px-3 text-right font-semibold">{stats.onTimePayments}</td>
+                </tr>
+                <tr>
+                  <td className="py-2 px-3 text-muted-foreground">Late Payments</td>
+                  <td className="py-2 px-3 text-right font-semibold">{stats.latePayments}</td>
+                </tr>
+                <tr>
+                  <td className="py-2 px-3 text-muted-foreground">Unresolved Defaults</td>
+                  <td className="py-2 px-3 text-right font-semibold">
+                    {stats.unresolvedDefaults ?? stats.defaultedCycles}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2 px-3 text-muted-foreground">Current Outstanding</td>
+                  <td className="py-2 px-3 text-right font-semibold">
+                    ₦{stats.currentOutstanding.toLocaleString()}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p className="text-[11px] text-muted-foreground rounded-md border bg-muted/20 p-2.5">
+            Factual payment behaviour based strictly on verified transactions — never Admin opinions
+            or subjective labels. Participants with no prior history are neutrally identified as New
+            Member.
+          </p>
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -1311,6 +2524,296 @@ function GuarantorDialog({
   );
 }
 
+function MemberSponsorDialog({
+  groupId,
+  slot,
+  memberName,
+  members,
+  memberMap,
+  isAdmin,
+}: {
+  groupId: string;
+  slot: RotationalSlot;
+  memberName: string;
+  members: RotationalMember[];
+  memberMap: Map<string, RotationalMember>;
+  isAdmin: boolean;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [sponsorUserId, setSponsorUserId] = React.useState(slot.sponsor_user_id || '');
+  const [isPending, startTransition] = React.useTransition();
+
+  React.useEffect(() => {
+    setSponsorUserId(slot.sponsor_user_id || '');
+  }, [slot.sponsor_user_id, open]);
+
+  const eligibleSponsors = React.useMemo(
+    () => members.filter((m) => m.id !== slot.user_id),
+    [members, slot.user_id]
+  );
+
+  const currentSponsor = slot.sponsor_user_id ? memberMap.get(slot.sponsor_user_id) : null;
+  const hasSponsor = Boolean(slot.sponsor_user_id && slot.sponsor_status !== 'none');
+
+  const handleRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await requestMemberSponsor({
+        groupId,
+        slotId: slot.id,
+        sponsorUserId,
+      });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Could not request sponsor', description: res.error });
+        return;
+      }
+      toast({
+        title: 'Sponsor Request Sent',
+        description: 'The selected trusted member can now confirm sponsorship from their dashboard.',
+      });
+      setOpen(false);
+      router.refresh();
+    });
+  };
+
+  const handleRemove = () => {
+    startTransition(async () => {
+      const res = await respondToMemberSponsor({
+        groupId,
+        slotId: slot.id,
+        decision: 'remove',
+      });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Action failed', description: res.error });
+        return;
+      }
+      toast({ title: 'Sponsor Removed' });
+      setOpen(false);
+      router.refresh();
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
+          <Handshake className="h-3 w-3 mr-1" />
+          {hasSponsor
+            ? slot.sponsor_status === 'confirmed'
+              ? 'Sponsor ✓'
+              : slot.sponsor_status === 'declined'
+              ? 'Sponsor Declined'
+              : 'Sponsor Pending'
+            : 'Request Sponsor'}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Optional Member Sponsor — {memberName}</DialogTitle>
+          <DialogDescription>
+            Social-trust endorsement from an existing trusted group member — helps groups make informed membership decisions without forcing extra money.
+          </DialogDescription>
+        </DialogHeader>
+
+        {hasSponsor && currentSponsor && (
+          <div className="rounded-md border bg-muted/20 p-3 text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold">Endorsement Status</span>
+              <Badge
+                variant={
+                  slot.sponsor_status === 'confirmed'
+                    ? 'outline'
+                    : slot.sponsor_status === 'declined'
+                    ? 'destructive'
+                    : 'secondary'
+                }
+                className={
+                  slot.sponsor_status === 'confirmed' ? 'text-primary border-primary/30' : ''
+                }
+              >
+                {slot.sponsor_status === 'confirmed'
+                  ? 'Confirmed'
+                  : slot.sponsor_status === 'declined'
+                  ? 'Declined'
+                  : 'Requested'}
+              </Badge>
+            </div>
+            <p>
+              <strong>Sponsor:</strong> {currentSponsor.display_name || 'Group Member'}
+            </p>
+            {slot.sponsor_confirmed_at && (
+              <p>
+                <strong>Confirmed On:</strong>{' '}
+                {new Date(slot.sponsor_confirmed_at).toLocaleDateString()}
+              </p>
+            )}
+            {isAdmin && (
+              <div className="pt-1 border-t">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-xs text-destructive"
+                  disabled={isPending}
+                  onClick={handleRemove}
+                >
+                  Remove Sponsor
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-md border border-amber-500/30 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+          <strong>No Automatic Financial Liability:</strong> Sponsoring a member confirms{' '}
+          <em>&quot;I know this member and support their participation in this contribution cycle.&quot;</em>{' '}
+          It does not make the sponsor financially liable. Any genuine guarantor liability must be separately agreed and legally documented.
+        </div>
+
+        {isAdmin && (
+          <form onSubmit={handleRequest} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>Select Trusted Existing Member as Sponsor</Label>
+              <Select value={sponsorUserId} onValueChange={setSponsorUserId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Choose a group member" />
+                </SelectTrigger>
+                <SelectContent>
+                  {eligibleSponsors.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.display_name || 'Group Member'}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <DialogFooter>
+              <Button type="submit" size="sm" disabled={isPending || !sponsorUserId}>
+                {isPending && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+                {hasSponsor ? 'Change Requested Sponsor' : 'Request Sponsor Confirmation'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PendingSponsorRequestsBanner({
+  groupId,
+  requests,
+  memberMap,
+}: {
+  groupId: string;
+  requests: RotationalSlot[];
+  memberMap: Map<string, RotationalMember>;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [checkedMap, setCheckedMap] = React.useState<Record<string, boolean>>({});
+  const [busySlotId, setBusySlotId] = React.useState<string | null>(null);
+
+  if (requests.length === 0) return null;
+
+  const handleRespond = async (slotId: string, decision: 'confirm' | 'decline') => {
+    setBusySlotId(slotId);
+    const res = await respondToMemberSponsor({
+      groupId,
+      slotId,
+      decision,
+      acceptedStatement: decision === 'confirm' ? Boolean(checkedMap[slotId]) : undefined,
+    });
+    setBusySlotId(null);
+
+    if (res.error) {
+      toast({ variant: 'destructive', title: 'Action failed', description: res.error });
+      return;
+    }
+
+    toast({
+      title: decision === 'confirm' ? 'Sponsorship Confirmed' : 'Sponsor Request Declined',
+      description:
+        decision === 'confirm'
+          ? 'Your social-trust endorsement has been recorded (without automatic financial liability).'
+          : 'You declined this sponsorship request.',
+    });
+    router.refresh();
+  };
+
+  return (
+    <Card className="border-primary/30 bg-primary/5">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base flex items-center gap-2">
+          <Handshake className="h-4 w-4 text-primary" />
+          Member Sponsor Requests ({requests.length})
+        </CardTitle>
+        <CardDescription>
+          The Admin asked you to endorse a member joining this cycle. Confirming indicates social trust and does not automatically make you financially liable.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-xs">
+        {requests.map((slot) => {
+          const member = memberMap.get(slot.user_id);
+          const isChecked = Boolean(checkedMap[slot.id]);
+          const isBusy = busySlotId === slot.id;
+          return (
+            <div key={slot.id} className="rounded-md border bg-background p-3 space-y-2.5">
+              <p className="text-sm font-medium">
+                Sponsor Request for{' '}
+                <strong>{member?.display_name || 'Group Member'}</strong> (Position #{slot.slot_order})
+              </p>
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id={`sponsor-confirm-${slot.id}`}
+                  checked={isChecked}
+                  onCheckedChange={(val) =>
+                    setCheckedMap((prev) => ({ ...prev, [slot.id]: val === true }))
+                  }
+                  className="mt-0.5"
+                />
+                <Label
+                  htmlFor={`sponsor-confirm-${slot.id}`}
+                  className="text-xs leading-relaxed cursor-pointer"
+                >
+                  &quot;I know this member and support their participation in this contribution cycle.&quot;{' '}
+                  <span className="text-muted-foreground">
+                    (This does not automatically make me financially liable.)
+                  </span>
+                </Label>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 text-xs"
+                  disabled={isBusy || !isChecked}
+                  onClick={() => handleRespond(slot.id, 'confirm')}
+                >
+                  {isBusy && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
+                  Confirm Sponsorship
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  disabled={isBusy}
+                  onClick={() => handleRespond(slot.id, 'decline')}
+                >
+                  Decline
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
+}
+
 function ApplyDepositDefaultDialog({
   groupId,
   slot,
@@ -1430,7 +2933,10 @@ function deriveContributionObligation(
   contrib: RotationalContribution,
   pendingClaims: RotationalPaymentClaim[],
   deadlineDate: string,
-  todayISO: string
+  todayISO: string,
+  gracePeriodDays = 3,
+  defaultRecord?: RotationalDefaultRecord,
+  cycleLateFeeAmount = 0
 ) {
   const paidAmount = Number(contrib.amount_paid || 0);
   const amountDue = Number(contrib.amount_due || 0);
@@ -1444,6 +2950,33 @@ function deriveContributionObligation(
   const isPartiallyPaid = !isConfirmed && paidAmount > 0;
   const isPastDeadline = Boolean(deadlineDate && todayISO > deadlineDate);
   const isOverdue = !isConfirmed && !hasPendingClaim && isPastDeadline;
+
+  let daysPastDeadline = 0;
+  if (isPastDeadline && deadlineDate) {
+    const deadlineMs = Date.parse(`${deadlineDate.split('T')[0]}T00:00:00Z`);
+    const todayMs = Date.parse(`${todayISO}T00:00:00Z`);
+    if (!Number.isNaN(deadlineMs) && !Number.isNaN(todayMs)) {
+      daysPastDeadline = Math.max(0, Math.round((todayMs - deadlineMs) / 86400000));
+    }
+  }
+  const safeGrace = Math.max(0, gracePeriodDays);
+  const inGracePeriod = isOverdue && daysPastDeadline <= safeGrace;
+  const graceDaysLeft = inGracePeriod ? Math.max(0, safeGrace - daysPastDeadline) : 0;
+  const isEscalationReady = isOverdue && daysPastDeadline > safeGrace;
+
+  const defaultStage = deriveDefaultStage({
+    remainingAmount: isConfirmed ? 0 : remaining,
+    daysPastDeadline,
+    gracePeriodDays: safeGrace,
+    isPastDeadline,
+    defaultStatus: defaultRecord?.status,
+  });
+
+  // Flat, non-compounding penalty kept strictly separate from original debt
+  const lateFee =
+    !isConfirmed && remaining > 0.01 && defaultStage.lateFeeApplies
+      ? Math.max(0, Number(defaultRecord?.late_fee_applied ?? cycleLateFeeAmount))
+      : 0;
 
   const statusLabel: 'Paid' | 'Verification Pending' | 'Overdue' | 'Partially Paid' | 'Pending' =
     isConfirmed
@@ -1460,12 +2993,267 @@ function deriveContributionObligation(
     paidAmount,
     amountDue,
     remaining,
+    lateFee,
+    defaultStage,
     isConfirmed,
     hasPendingClaim,
     isPartiallyPaid,
     isOverdue,
+    daysPastDeadline,
+    inGracePeriod,
+    graceDaysLeft,
+    isEscalationReady,
+    defaultRecord,
     statusLabel,
   };
+}
+
+function RecordDefaultDialog({
+  groupId,
+  contributionId,
+  memberName,
+  roundLabel,
+  amountOwed,
+  lateFeeAmount = 0,
+  graceDays,
+  existingDefault,
+}: {
+  groupId: string;
+  contributionId: string;
+  memberName: string;
+  roundLabel: string;
+  amountOwed: number;
+  lateFeeAmount?: number;
+  graceDays: number;
+  existingDefault?: RotationalDefaultRecord;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [notes, setNotes] = React.useState(existingDefault?.notes || '');
+  const [selectedStageStatus, setSelectedStageStatus] = React.useState<
+    'defaulted' | 'group_notified' | 'dispute_resolution' | 'formal_recovery' | 'resolved'
+  >(() => {
+    const cur = existingDefault?.status;
+    if (cur === 'group_notified' || cur === 'dispute_resolution' || cur === 'formal_recovery' || cur === 'resolved') {
+      return cur;
+    }
+    if (cur === 'recovery_in_progress') return 'dispute_resolution';
+    return 'group_notified';
+  });
+  const [isPending, startTransition] = React.useTransition();
+
+  const appliedFee = Math.max(0, Number(existingDefault?.late_fee_applied ?? lateFeeAmount));
+
+  const handleEscalate = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = existingDefault
+        ? await updateDefaultResolution({
+            groupId,
+            defaultId: existingDefault.id,
+            status: selectedStageStatus,
+            notes,
+          })
+        : await recordRotationalDefault({
+            groupId,
+            contributionId,
+            notes,
+          });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Action failed', description: res.error });
+      } else {
+        toast({
+          title: existingDefault ? 'Default Stage Updated' : 'Stage 3 · Default Recorded',
+          description: existingDefault
+            ? `Updated default status (${selectedStageStatus.replace(/_/g, ' ')}) for ${memberName}.`
+            : `Recorded ₦${amountOwed.toLocaleString()} original contribution debt for ${memberName} (${roundLabel}). Obligations remain permanently active.`,
+        });
+        setOpen(false);
+        router.refresh();
+      }
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="destructive" size="sm" className="h-7 px-2.5 text-xs">
+          {existingDefault ? 'Advance Stage / Manage' : 'Mark Defaulted (Stage 3)'}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {existingDefault ? 'Default Enforcement Stages' : 'Mark Contribution Defaulted'} — {memberName}
+          </DialogTitle>
+          <DialogDescription>
+            {roundLabel} · Grace period: {graceDays} day(s). Recording or advancing a default keeps all obligations open without removing the member or erasing subsequent rounds.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleEscalate} className="space-y-4">
+          <div className="rounded-md border bg-muted/30 p-3 text-xs space-y-1">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Original Contribution Debt:</span>
+              <span className="font-semibold">₦{amountOwed.toLocaleString()}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Agreed Flat Late Fee (Non-Compounding):</span>
+              <span className="font-semibold">₦{appliedFee.toLocaleString()}</span>
+            </div>
+            {appliedFee > 0 && (
+              <div className="flex justify-between pt-1 border-t">
+                <span className="font-medium text-foreground">Total Settlement Reference:</span>
+                <span className="font-bold text-destructive">
+                  ₦{(amountOwed + appliedFee).toLocaleString()}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {existingDefault && (
+            <div className="space-y-1.5">
+              <Label>Default Enforcement Stage</Label>
+              <Select
+                value={selectedStageStatus}
+                onValueChange={(v) => setSelectedStageStatus(v as typeof selectedStageStatus)}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="defaulted">Stage 3 · Grace Expired (Defaulted)</SelectItem>
+                  <SelectItem value="group_notified">Stage 4 · Notify Admin &amp; Group</SelectItem>
+                  <SelectItem value="dispute_resolution">
+                    Stage 5 · Group Dispute Resolution
+                  </SelectItem>
+                  <SelectItem value="formal_recovery">
+                    Stage 6 · Refusal — Formal Recovery Status
+                  </SelectItem>
+                  <SelectItem value="resolved">Resolved / Debt Recovered</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="default-escalation-notes">Resolution / Dispute Procedure Notes</Label>
+            <Input
+              id="default-escalation-notes"
+              placeholder="e.g. Missed 3-day grace period; notified group & initiated formal recovery"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="destructive" disabled={isPending}>
+              {isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+              {existingDefault ? 'Update Default Stage' : 'Record Default (Stage 3)'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function GrantExtensionDialog({
+  groupId,
+  contributionId,
+  memberName,
+  roundLabel,
+}: {
+  groupId: string;
+  contributionId: string;
+  memberName: string;
+  roundLabel: string;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [extraDays, setExtraDays] = React.useState('3');
+  const [reason, setReason] = React.useState('');
+  const [isPending, startTransition] = React.useTransition();
+
+  const handleGrant = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await grantContributionGraceExtension({
+        groupId,
+        contributionId,
+        extraDays: parseInt(extraDays || '3', 10) || 3,
+        reason,
+      });
+      if (res?.error) {
+        toast({ variant: 'destructive', title: 'Could not grant extension', description: res.error });
+        return;
+      }
+      toast({
+        title: 'Extension Granted',
+        description: `Extended ${memberName}'s ${roundLabel} payment window until ${res?.extendedDeadline || 'updated deadline'}.`,
+      });
+      setOpen(false);
+      router.refresh();
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
+          <Clock className="h-3 w-3 mr-1" />
+          Grant Extension
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleGrant} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>Grant Payment Extension — {memberName}</DialogTitle>
+            <DialogDescription>
+              Grant additional grace days for {roundLabel} and record this extension in the group audit trail.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>Additional Grace Days</Label>
+              <Select value={extraDays} onValueChange={setExtraDays}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">+1 day</SelectItem>
+                  <SelectItem value="2">+2 days</SelectItem>
+                  <SelectItem value="3">+3 days</SelectItem>
+                  <SelectItem value="5">+5 days</SelectItem>
+                  <SelectItem value="7">+7 days</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Reason / Note (optional)</Label>
+              <Input
+                placeholder="e.g. Member requested 3-day bank transfer clearance window"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isPending}>
+              {isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+              Confirm Extension
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function MemberObligationDialog({
@@ -1644,6 +3432,18 @@ export function RotationalGroupView({
   contributions,
   paymentClaims = [],
   orderHistory = [],
+  defaults = [],
+  reliabilityRecords = {},
+  riskSummary,
+  myPayoutAccount = null,
+  myPayoutAccounts = [],
+  registeredPayoutUserIds = [],
+  turnPayoutAccount = null,
+  payoutAccountAccessLogs = [],
+  payoutAccessLogs = [],
+  commitmentDeclarations = [],
+  defaultResolutions = [],
+  pendingPayoutOtpRequests = [],
 }: {
   groupId: string;
   groupName: string;
@@ -1657,7 +3457,25 @@ export function RotationalGroupView({
   contributions: RotationalContribution[];
   paymentClaims?: RotationalPaymentClaim[];
   orderHistory?: RotationalOrderChange[];
+  defaults?: RotationalDefaultRecord[];
+  reliabilityRecords?: Record<string, MemberReliabilityRecord>;
+  riskSummary?: { withCompletedHistory: number; withoutHistory: number };
+  myPayoutAccount?: MemberPayoutAccount | null;
+  myPayoutAccounts?: MemberPayoutAccount[];
+  registeredPayoutUserIds?: string[];
+  turnPayoutAccount?: MemberPayoutAccount | null;
+  payoutAccountAccessLogs?: PayoutAccountAccessLog[];
+  payoutAccessLogs?: StandardPayoutAccessLog[];
+  commitmentDeclarations?: MemberCommitmentDeclaration[];
+  defaultResolutions?: DefaultResolutionRecord[];
+  pendingPayoutOtpRequests?: PendingPayoutOtpRequest[];
 }) {
+  const [activeDashboardSection, setActiveDashboardSection] = React.useState<
+    'overview' | 'payouts' | 'defaults'
+  >('overview');
+  const [revealedOwnAccount, setRevealedOwnAccount] = React.useState<MemberPayoutAccount | null>(null);
+  const [isRevealingOwnAccount, startRevealOwnAccountTransition] = React.useTransition();
+  const [isDispatchingOtp, startDispatchOtpTransition] = React.useTransition();
   const router = useRouter();
   const { toast } = useToast();
   const [isSavingOrder, startSaveTransition] = React.useTransition();
@@ -1665,10 +3483,71 @@ export function RotationalGroupView({
   const [isStarting, startCycleTransition] = React.useTransition();
   const [isClosingCycle, startCloseTransition] = React.useTransition();
   const [isDepositPending, startDepositTransition] = React.useTransition();
+  const [isUpdatingEarlyRule, startEarlyRuleTransition] = React.useTransition();
+  const [isRevealingPayout, startRevealTransition] = React.useTransition();
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
   const [agreedToObligation, setAgreedToObligation] = React.useState(false);
+  const [acceptedCommitmentDeclaration, setAcceptedCommitmentDeclaration] = React.useState(false);
+  const [revealedRoundAccount, setRevealedRoundAccount] = React.useState<{
+    roundId: string;
+    account: MemberPayoutAccount;
+  } | null>(null);
+  const [earlyPolicyDraft, setEarlyPolicyDraft] = React.useState<EarlySlotPolicy>(
+    cycle.early_slot_policy || 'open_to_all'
+  );
+  const [earlyCutoffDraft, setEarlyCutoffDraft] = React.useState<number>(
+    normalizeEarlySlotCutoff(cycle.early_slot_cutoff, Number(cycle.target_members || members.length || 10))
+  );
+
+  React.useEffect(() => {
+    setEarlyPolicyDraft(cycle.early_slot_policy || 'open_to_all');
+    setEarlyCutoffDraft(
+      normalizeEarlySlotCutoff(
+        cycle.early_slot_cutoff,
+        Number(cycle.target_members || members.length || 10)
+      )
+    );
+  }, [cycle.early_slot_policy, cycle.early_slot_cutoff, cycle.target_members, members.length]);
 
   const depositExpectedAmount = Math.max(0, Number(cycle.commitment_deposit_amount || 0));
+  const registeredPayoutSet = React.useMemo(
+    () => new Set(registeredPayoutUserIds),
+    [registeredPayoutUserIds]
+  );
+  const mySponsorRequests = React.useMemo(
+    () =>
+      slots.filter(
+        (s) => s.sponsor_user_id === currentUserId && s.sponsor_status === 'requested'
+      ),
+    [slots, currentUserId]
+  );
+  const declarationByUserId = React.useMemo(() => {
+    const map = new Map<string, MemberCommitmentDeclaration>();
+    slots.forEach((s) => {
+      if (s.confirmed && s.confirmed_at) {
+        map.set(s.user_id, {
+          cycle_id: cycle.id,
+          user_id: s.user_id,
+          agreed_amount: Number(cycle.contribution_amount || 0),
+          collection_position: s.slot_order,
+          agreement_version: s.agreement_version || CONTRIBUTION_AGREEMENT_VERSION,
+          accepted_at: s.confirmed_at,
+        });
+      }
+    });
+    commitmentDeclarations.forEach((decl) => {
+      map.set(decl.user_id, decl);
+    });
+    return map;
+  }, [commitmentDeclarations, slots, cycle.id, cycle.contribution_amount]);
+  const canViewIndividualHistory = cycle.history_visibility !== 'hidden';
+  const computedWithHistory = members.filter(
+    (m) => (reliabilityRecords[m.id]?.completedCycles || 0) > 0
+  ).length;
+  const resolvedRiskSummary = riskSummary || {
+    withCompletedHistory: computedWithHistory,
+    withoutHistory: Math.max(0, members.length - computedWithHistory),
+  };
 
   const memberMap = React.useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -1744,24 +3623,29 @@ export function RotationalGroupView({
   };
 
   const handleConfirmPosition = () => {
-    if (!agreedToObligation) {
+    if (!agreedToObligation || !acceptedCommitmentDeclaration) {
       toast({
         variant: 'destructive',
-        title: 'Agreement required',
+        title: 'Commitment declaration required',
         description:
-          'Please accept the continuing contribution obligation before confirming your position.',
+          'Please accept both the Rotational Contribution Commitment declaration and all participation terms before confirming.',
       });
       return;
     }
 
     startConfirmTransition(async () => {
-      const res = await confirmRotationalSlot(groupId, agreedToObligation);
+      const res = await confirmRotationalSlot(
+        groupId,
+        agreedToObligation,
+        CONTRIBUTION_AGREEMENT_VERSION,
+        acceptedCommitmentDeclaration
+      );
       if (res.error) {
         toast({ variant: 'destructive', title: 'Confirmation failed', description: res.error });
       } else {
         toast({
-          title: 'Participation Confirmed',
-          description: 'Your collection position and contribution agreement have been confirmed.',
+          title: 'Commitment Declaration Recorded',
+          description: 'Your Rotational Contribution Commitment and position have been confirmed.',
         });
         router.refresh();
       }
@@ -1777,6 +3661,50 @@ export function RotationalGroupView({
         toast({
           title: 'Contribution Cycle Activated!',
           description: `Generated ${orderedIds.length} rounds (${getDurationLabel(orderedIds.length, cycle.frequency, cycle.custom_interval_days)}).`,
+        });
+        router.refresh();
+      }
+    });
+  };
+
+  const handleSaveEarlyPolicy = () => {
+    startEarlyRuleTransition(async () => {
+      const res = await updateEarlySlotPolicy({
+        groupId,
+        earlySlotPolicy: earlyPolicyDraft,
+        earlySlotCutoff: earlyCutoffDraft,
+      });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Could not update rule', description: res.error });
+      } else {
+        toast({
+          title: 'Early Collection Rule Saved',
+          description: 'Updated eligibility requirements for early collection positions.',
+        });
+        router.refresh();
+      }
+    });
+  };
+
+  const handleRevealRoundAccount = (roundId: string) => {
+    startRevealTransition(async () => {
+      const res = await accessActiveRoundPayoutAccount({ groupId, roundId });
+      if (res?.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Cannot access payout details',
+          description: res.error,
+        });
+        return;
+      }
+      if (res?.account) {
+        setRevealedRoundAccount({
+          roundId,
+          account: res.account as MemberPayoutAccount,
+        });
+        toast({
+          title: 'Payout Details Unlocked',
+          description: 'Access recorded in the Payout Account Visibility Log.',
         });
         router.refresh();
       }
@@ -1849,6 +3777,31 @@ export function RotationalGroupView({
         : slots.length;
     const allDepositsHeld =
       depositExpectedAmount <= 0 || (slots.length > 0 && depositsHeldCount === slots.length);
+    const guarantorsConfirmedCount = slots.filter(
+      (s) => s.guarantor_status === 'confirmed'
+    ).length;
+    const allGuarantorsConfirmed =
+      !cycle.require_guarantor || (slots.length > 0 && guarantorsConfirmedCount === slots.length);
+    const earlyPolicyInfo = getEarlySlotPolicyInfo(
+      cycle.early_slot_policy,
+      cycle.early_slot_cutoff,
+      totalRoundsPreview
+    );
+    const earlyEligibilityIssues = slots.filter((s) => {
+      const rec = reliabilityRecords[s.user_id];
+      const check = evaluateEarlySlotEligibility({
+        policy: earlyPolicyInfo.policy,
+        cutoff: earlyPolicyInfo.cutoff,
+        totalMembers: totalRoundsPreview,
+        slotOrder: s.slot_order,
+        completedCycles: rec?.completedCycles ?? 0,
+        defaultedCycles: rec?.defaultedCycles ?? 0,
+        guarantorStatus: s.guarantor_status,
+      });
+      return !check.eligible;
+    });
+    const allEarlyEligible = earlyEligibilityIssues.length === 0;
+    const protectionSummary = getProtectionSummary(cycle);
     const mySlot = slots.find((s) => s.user_id === currentUserId);
     const myProjectedDates = mySlot
       ? computeRoundDates({
@@ -1923,6 +3876,35 @@ export function RotationalGroupView({
           </div>
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-xs sm:text-sm">
+          <div className="flex items-start gap-2.5">
+            <Landmark className="h-4 w-4 text-primary flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-medium text-foreground">
+                {myPayoutAccount
+                  ? `Payout Account Registered: ${myPayoutAccount.bank_name} (${maskAccountNumber(myPayoutAccount.account_number)})`
+                  : 'Private Payout Account (Guest & Member Ready)'}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {myPayoutAccount
+                  ? 'Your bank details are private and will only be revealed on your scheduled collection turn.'
+                  : 'Register where you want to receive your payout without creating a full account. Only revealed on your scheduled turn.'}
+              </p>
+            </div>
+          </div>
+          <RegisterPayoutAccountDialog
+            groupId={groupId}
+            existingAccount={myPayoutAccount}
+            registeredPhoneNumber={senderPhoneNumber}
+          />
+        </div>
+
+        <PendingSponsorRequestsBanner
+          groupId={groupId}
+          requests={mySponsorRequests}
+          memberMap={memberMap}
+        />
+
         {/* Step 3: Set Collection Order */}
         <Card>
           <CardHeader>
@@ -1969,11 +3951,84 @@ export function RotationalGroupView({
                 contributions.
               </span>
             </div>
+
+            {isAdmin && (
+              <div className="rounded-lg border bg-muted/20 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-sm">Early Collection Position Eligibility</p>
+                    <p className="text-muted-foreground">
+                      Let early positions (#1–#N) be open to all or require extra group conditions without forcing later collectors into extra steps.
+                    </p>
+                  </div>
+                  <Badge variant="outline">{earlyPolicyInfo.shortLabel}</Badge>
+                </div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="flex-1 min-w-[220px] space-y-1">
+                    <Label className="text-[11px]">Early Position Rule</Label>
+                    <Select
+                      value={earlyPolicyDraft}
+                      onValueChange={(v) => setEarlyPolicyDraft(v as EarlySlotPolicy)}
+                    >
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {EARLY_SLOT_POLICY_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {earlyPolicyDraft !== 'open_to_all' && (
+                    <div className="w-28 space-y-1">
+                      <Label className="text-[11px]">Rounds (#1 to)</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={Math.max(1, totalRoundsPreview - 1)}
+                        value={earlyCutoffDraft}
+                        onChange={(e) =>
+                          setEarlyCutoffDraft(
+                            Math.max(1, parseInt(e.target.value || '1', 10) || 1)
+                          )
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    disabled={isUpdatingEarlyRule}
+                    onClick={handleSaveEarlyPolicy}
+                  >
+                    {isUpdatingEarlyRule && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                    Apply Rule
+                  </Button>
+                </div>
+              </div>
+            )}
+
             <ul className="space-y-2">
               {orderedIds.map((memberId, index) => {
                 const member = memberMap.get(memberId);
                 if (!member) return null;
                 const slot = slotByUserId.get(memberId);
+                const memberReliability = reliabilityRecords[memberId];
+                const earlyCheck = evaluateEarlySlotEligibility({
+                  policy: earlyPolicyInfo.policy,
+                  cutoff: earlyPolicyInfo.cutoff,
+                  totalMembers: totalRoundsPreview,
+                  slotOrder: index + 1,
+                  completedCycles: memberReliability?.completedCycles ?? 0,
+                  defaultedCycles: memberReliability?.defaultedCycles ?? 0,
+                  guarantorStatus: slot?.guarantor_status,
+                });
                 return (
                   <li
                     key={memberId}
@@ -2000,11 +4055,37 @@ export function RotationalGroupView({
                         <AvatarFallback>{getInitials(member.display_name)}</AvatarFallback>
                       </Avatar>
                       <div>
-                        <p className="font-medium">
-                          {member.id === currentUserId ? 'You' : member.display_name || 'Group Member'}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-medium">
+                            {member.id === currentUserId ? 'You' : member.display_name || 'Group Member'}
+                          </p>
+                          {canViewIndividualHistory && (
+                            <MemberReliabilityDialog
+                              memberName={member.display_name || 'Group Member'}
+                              isSelf={member.id === currentUserId}
+                              record={reliabilityRecords[member.id]}
+                            />
+                          )}
+                          {earlyPolicyInfo.policy !== 'open_to_all' && earlyCheck.isEarlySlot && (
+                            <Badge
+                              variant="outline"
+                              className={
+                                earlyCheck.eligible
+                                  ? 'text-primary border-primary/30 text-[10px]'
+                                  : 'border-amber-500/40 text-amber-800 text-[10px]'
+                              }
+                            >
+                              {earlyCheck.eligible
+                                ? 'Early-Slot Qualified'
+                                : earlyCheck.needsGuarantorToQualify
+                                  ? 'Needs Guarantor / History'
+                                  : 'Move to Later Slot'}
+                            </Badge>
+                          )}
+                        </div>
                         <p className="text-xs text-muted-foreground">
-                          Collection: ₦{(contributionAmount * memberCount).toLocaleString()}
+                          Collection: ₦{(contributionAmount * memberCount).toLocaleString()} · Bank:{' '}
+                          {registeredPayoutSet.has(memberId) ? 'Registered (Hidden)' : 'Hidden'}
                         </p>
                       </div>
                     </div>
@@ -2045,6 +4126,37 @@ export function RotationalGroupView({
                               slot={slot}
                               memberName={member.display_name || 'Member'}
                               isSelf={memberId === currentUserId}
+                              isAdmin={isAdmin}
+                            />
+                          )}
+                          {slot.sponsor_user_id && slot.sponsor_status !== 'none' && (
+                            <Badge
+                              variant="outline"
+                              className={
+                                slot.sponsor_status === 'confirmed'
+                                  ? 'text-primary border-primary/30'
+                                  : slot.sponsor_status === 'declined'
+                                  ? 'text-destructive border-destructive/40'
+                                  : 'border-amber-500/40 text-amber-800'
+                              }
+                            >
+                              Sponsor: {memberMap.get(slot.sponsor_user_id)?.display_name || 'Member'} (
+                              {slot.sponsor_status === 'confirmed'
+                                ? 'Confirmed'
+                                : slot.sponsor_status === 'declined'
+                                ? 'Declined'
+                                : 'Requested'}
+                              )
+                            </Badge>
+                          )}
+                          {(isAdmin ||
+                            (slot.sponsor_user_id && slot.sponsor_status !== 'none')) && (
+                            <MemberSponsorDialog
+                              groupId={groupId}
+                              slot={slot}
+                              memberName={member.display_name || 'Member'}
+                              members={members}
+                              memberMap={memberMap}
                               isAdmin={isAdmin}
                             />
                           )}
@@ -2153,80 +4265,7 @@ export function RotationalGroupView({
                   {getDurationLabel(totalRoundsPreview, cycle.frequency, cycle.custom_interval_days)}
                 </strong>
               </div>
-              <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <UserCheck className="h-4 w-4 text-primary" />
-                Optional Member Guarantors
-              </CardTitle>
-              <CardDescription>
-                Optional documented guarantors nominated by members (especially helpful for early
-                collection positions). Digital confirmation records consent only and does not
-                replace enforceable legal agreements.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2 text-xs">
-              {slots.filter((s) => s.guarantor_name && s.guarantor_status !== 'none').length === 0 ? (
-                <p className="text-muted-foreground">
-                  No optional guarantors nominated yet. Members or Admins can nominate a guarantor
-                  from any member row above.
-                </p>
-              ) : (
-                <ul className="space-y-2">
-                  {slots
-                    .filter((s) => s.guarantor_name && s.guarantor_status !== 'none')
-                    .map((slot) => {
-                      const member = memberMap.get(slot.user_id);
-                      if (!member) return null;
-                      return (
-                        <li
-                          key={slot.id}
-                          className="rounded border bg-muted/20 p-2.5 space-y-1"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-semibold">
-                              #{slot.slot_order} {member.id === currentUserId ? 'You' : member.display_name || 'Member'}
-                            </span>
-                            <Badge
-                              variant={
-                                slot.guarantor_status === 'confirmed'
-                                  ? 'outline'
-                                  : slot.guarantor_status === 'declined'
-                                  ? 'destructive'
-                                  : 'secondary'
-                              }
-                              className={
-                                slot.guarantor_status === 'confirmed'
-                                  ? 'text-primary border-primary/30'
-                                  : ''
-                              }
-                            >
-                              {slot.guarantor_status === 'confirmed'
-                                ? 'Confirmed'
-                                : slot.guarantor_status === 'declined'
-                                ? 'Declined'
-                                : 'Pending'}
-                            </Badge>
-                          </div>
-                          <p className="text-muted-foreground">
-                            Guarantor: <strong className="text-foreground">{slot.guarantor_name}</strong> ·{' '}
-                            {slot.guarantor_contact}
-                          </p>
-                          {slot.guarantor_confirmed_at && (
-                            <p className="text-muted-foreground">
-                              Agreement Date:{' '}
-                              {new Date(slot.guarantor_confirmed_at).toLocaleDateString()}
-                            </p>
-                          )}
-                        </li>
-                      );
-                    })}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-
-          {depositExpectedAmount > 0 && (
+              {depositExpectedAmount > 0 && (
                 <>
                   <div>
                     <span className="text-muted-foreground">Commitment Deposit (Buffer):</span>{' '}
@@ -2240,6 +4279,172 @@ export function RotationalGroupView({
                   </div>
                 </>
               )}
+              <div className="sm:col-span-2 pt-1 border-t">
+                <span className="text-muted-foreground">Protection Arrangement:</span>{' '}
+                <strong>{protectionSummary.title}</strong>
+                <p className="text-xs text-muted-foreground mt-0.5">{protectionSummary.description}</p>
+              </div>
+            </div>
+
+            <div className="rounded-md border overflow-hidden bg-background">
+              <div className="bg-muted/40 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b flex flex-wrap items-center justify-between gap-2">
+                <span>{groupName} – Contribution Overview &amp; Risk Visibility</span>
+                <span>
+                  {cycle.history_visibility === 'hidden'
+                    ? 'Aggregate Privacy Mode'
+                    : cycle.history_visibility === 'cycle_only'
+                    ? 'This Cycle Only'
+                    : 'Consented History Only'}
+                </span>
+              </div>
+              <table className="w-full text-xs sm:text-sm">
+                <tbody className="divide-y">
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">Members</td>
+                    <td className="py-2 px-3 text-right font-semibold">{totalRoundsPreview}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">{frequencyNoun} Contribution</td>
+                    <td className="py-2 px-3 text-right font-semibold">
+                      ₦{contributionAmount.toLocaleString()}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">{frequencyNoun} Payout</td>
+                    <td className="py-2 px-3 text-right font-semibold text-primary">
+                      ₦{poolPerRound.toLocaleString()}
+                    </td>
+                  </tr>
+                  {mySlot && myProjectedDates && (
+                    <>
+                      <tr>
+                        <td className="py-2 px-3 text-muted-foreground">Your Position</td>
+                        <td className="py-2 px-3 text-right font-semibold">
+                          {formatOrdinal(mySlot.slot_order)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 text-muted-foreground">
+                          Your Collection {frequencyNoun}
+                        </td>
+                        <td className="py-2 px-3 text-right font-semibold">
+                          {formatPeriodHeading(myProjectedDates.payoutDate, cycle.frequency)}
+                        </td>
+                      </tr>
+                    </>
+                  )}
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">Total Commitment</td>
+                    <td className="py-2 px-3 text-right font-semibold">
+                      ₦{(contributionAmount * totalRoundsPreview).toLocaleString()}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">
+                      Members with Completed Payment History
+                    </td>
+                    <td className="py-2 px-3 text-right font-semibold text-primary">
+                      {resolvedRiskSummary.withCompletedHistory}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">
+                      Members with No Previous History
+                    </td>
+                    <td className="py-2 px-3 text-right font-semibold">
+                      {resolvedRiskSummary.withoutHistory}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">Protection Arrangement</td>
+                    <td className="py-2 px-3 text-right font-semibold">
+                      {protectionSummary.title}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">Early Collection Rule</td>
+                    <td className="py-2 px-3 text-right font-semibold">
+                      {earlyPolicyInfo.shortLabel}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">Default &amp; Shortfall Rule</td>
+                    <td className="py-2 px-3 text-right font-semibold">
+                      {getDefaultPolicyDescription(cycle.default_round_policy).title}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">Grace Period &amp; Flat Late Fee</td>
+                    <td className="py-2 px-3 text-right font-semibold">
+                      {Math.max(0, Number(cycle.grace_period_days ?? 3))} day(s) ·{' '}
+                      {Number(cycle.late_fee_amount || 0) > 0
+                        ? `₦${Number(cycle.late_fee_amount).toLocaleString()} flat (non-compounding)`
+                        : 'No late fee'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 text-muted-foreground">Resolution Timeline</td>
+                    <td className="py-2 px-3 text-right font-semibold">
+                      {buildResolutionTimeline({
+                        gracePeriodDays: cycle.grace_period_days,
+                        contactWindowDays: cycle.contact_window_days,
+                      })
+                        .milestones.map((m) => `${m.periodLabel}: ${m.action}`)
+                        .slice(0, 3)
+                        .join(' → ')}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <div className="px-3 py-2.5 text-[11px] bg-muted/30 border-t space-y-1">
+                <p className="font-semibold text-foreground">
+                  Three Rotational Principles: Commitment · Transparency · Protection
+                </p>
+                <p className="text-muted-foreground">
+                  1. <strong>Commitment:</strong> Members accept terms (including Post-Collection Commitment) before activation. 2. <strong>Transparency:</strong> Payment progress &amp; consented reliability are visible to the group. 3. <strong>Protection:</strong> Group-agreed rules govern early slots, defaults, and shortfalls (locked against secret changes after joining). SabiSpend tracks records and workflows but does not guarantee funds against member default.
+                </p>
+              </div>
+              <div className="px-3 py-2.5 text-[11px] bg-background border-t space-y-1.5">
+                <p className="font-semibold text-foreground">
+                  SabiSpend Standard Group Governance Rules &amp; Integrity Guard
+                </p>
+                <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1 text-muted-foreground">
+                  <span>• <strong>Reserve fund:</strong> Not required</span>
+                  <span>• <strong>Full collection before payout:</strong> Mandatory</span>
+                  <span>• <strong>Grace period:</strong> {Math.max(0, Number(cycle.grace_period_days ?? 3))} day(s) (3 days default)</span>
+                  <span>• <strong>Late payment &amp; default:</strong> Automatically recorded</span>
+                  <span>• <strong>Post-collection obligations:</strong> Mandatory</span>
+                  <span>• <strong>Collection order:</strong> Fixed after activation</span>
+                  <span>• <strong>Defaulting member removal:</strong> Cannot erase debts</span>
+                  <span>• <strong>Future rounds / Shortfall:</strong> Rounds open; payout blocked</span>
+                  <span>• <strong>Member replacement:</strong> Documented agreement required</span>
+                  <span>• <strong>History visibility:</strong> Per group privacy rules</span>
+                </div>
+                <p className="text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-500/30 rounded px-2 py-1.5">
+                  Non-Negotiable Integrity Rule: No Admin (including the group creator) can manually mark an unpaid contribution as paid or authorize an underfunded payout without a properly documented and funded exception.
+                </p>
+                <div className="rounded border bg-muted/20 p-2 text-[11px] space-y-1">
+                  <p className="font-semibold text-foreground">
+                    Guiding Principle: &quot;Collect your turn, honour your commitment.&quot;
+                  </p>
+                  <p className="text-muted-foreground">
+                    Built on <strong>Commitment Agreement</strong>, <strong>Payment Discipline</strong>, <strong>Contribution Reputation</strong>, and <strong>Default Management</strong> — with full funding before payout, continuous subsequent rounds, and factual notifications restricted to authorised group participants (no reserve fund or public humiliation). Note: Digital agreements and reputation records discourage default but are not substitutes for enforceable security or actual funds.
+                  </p>
+                </div>
+              </div>
+              {mySlot && mySlot.slot_order > Math.ceil(totalRoundsPreview / 2) && (
+                <p className="px-3 py-2 text-xs bg-amber-50/70 text-amber-950 border-t">
+                  <strong>Late-Position Exposure ({formatOrdinal(mySlot.slot_order)} of {totalRoundsPreview}):</strong>{' '}
+                  You will contribute ₦
+                  {((mySlot.slot_order - 1) * contributionAmount).toLocaleString()} across{' '}
+                  {mySlot.slot_order - 1} round(s) before your payout turn. Review the protection
+                  arrangement and member reliability mix above before confirming.
+                </p>
+              )}
+              <p className="px-3 py-2 text-[11px] text-muted-foreground bg-muted/20 border-t">
+                Privacy notice: Unrelated group names and private transaction records are never shared.
+                Only consented reliability metrics permitted by this group&apos;s privacy settings are shown.
+              </p>
             </div>
 
             {depositExpectedAmount > 0 && orderSaved && (
@@ -2313,43 +4518,52 @@ export function RotationalGroupView({
             )}
 
             {orderSaved && mySlot && myProjectedDates && (
-              <div className="rounded-lg border border-primary/25 bg-primary/5 p-4 space-y-2 text-sm">
-                <p className="font-semibold text-foreground">Your Personal Summary</p>
-                <div className="grid sm:grid-cols-2 gap-2 text-xs sm:text-sm">
-                  <span>
-                    Your {frequencyNoun.toLowerCase()} contribution:{' '}
-                    <strong>₦{contributionAmount.toLocaleString()}</strong>
-                  </span>
-                  <span>
-                    Your collection position: <strong>#{mySlot.slot_order}</strong>
-                  </span>
-                  <span>
-                    Expected collection date:{' '}
-                    <strong>{new Date(myProjectedDates.payoutDate).toLocaleDateString()}</strong>
-                  </span>
-                  <span>
-                    Total contribution commitment:{' '}
-                    <strong>₦{(contributionAmount * memberCount).toLocaleString()}</strong>
-                  </span>
-                </div>
+              <div className="rounded-lg border border-primary/25 bg-primary/5 p-4 space-y-4 text-sm">
+                <p className="font-semibold text-foreground">Your Personal Contribution Agreement</p>
+
+                <ContributionAgreementTerms
+                  groupName={groupName}
+                  contributionAmount={contributionAmount}
+                  frequencyNoun={frequencyNoun}
+                  frequencyLabel={frequencyLabel}
+                  totalMembers={totalRoundsPreview}
+                  durationLabel={getDurationLabel(
+                    totalRoundsPreview,
+                    cycle.frequency,
+                    cycle.custom_interval_days
+                  )}
+                  poolAmount={poolPerRound}
+                  assignedPosition={mySlot.slot_order}
+                  expectedCollectionLabel={`${formatPeriodHeading(
+                    myProjectedDates.payoutDate,
+                    cycle.frequency
+                  )} (${new Date(myProjectedDates.payoutDate).toLocaleDateString()})`}
+                  agreementVersion={mySlot.agreement_version || CONTRIBUTION_AGREEMENT_VERSION}
+                  acceptedAt={mySlot.confirmed ? mySlot.confirmed_at : null}
+                />
 
                 {!mySlot.confirmed ? (
                   <div className="space-y-3 pt-2 border-t">
-                    <div className="rounded-md border border-amber-500/40 bg-amber-50 p-3 text-xs text-amber-950 space-y-1.5">
-                      <p className="font-semibold flex items-center gap-1.5">
-                        <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
-                        Post-Payout Contribution Obligation
-                      </p>
-                      <p>
-                        By accepting this contribution arrangement, you agree to continue making
-                        your scheduled contributions even after receiving your payout.
-                      </p>
-                      {mySlot.slot_order <= Math.ceil(totalRoundsPreview / 2) && (
-                        <p className="font-medium">
-                          You are assigned position #{mySlot.slot_order} (early payout). Later
-                          members depend on you completing every remaining round.
-                        </p>
-                      )}
+                    {mySlot.slot_order <= 3 && (
+                      <div className="rounded-md border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-950 font-medium">
+                        Important for Early Collectors (Position #{mySlot.slot_order}): Because you collect in one of the first 3 rounds, later members rely directly on your Rotational Contribution Commitment across every remaining round.
+                      </div>
+                    )}
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id="agree-commitment-declaration"
+                        checked={acceptedCommitmentDeclaration}
+                        onCheckedChange={(checked) =>
+                          setAcceptedCommitmentDeclaration(checked === true)
+                        }
+                        className="mt-0.5"
+                      />
+                      <Label
+                        htmlFor="agree-commitment-declaration"
+                        className="text-xs leading-relaxed cursor-pointer"
+                      >
+                        <strong>Rotational Contribution Commitment Declaration:</strong> I electronically confirm all 5 commitment statements above for Position #{mySlot.slot_order} (₦{contributionAmount.toLocaleString()} per {frequencyNoun.toLowerCase()}, Agreement {CONTRIBUTION_AGREEMENT_VERSION}).
+                      </Label>
                     </div>
                     <div className="flex items-start gap-2">
                       <Checkbox
@@ -2362,28 +4576,97 @@ export function RotationalGroupView({
                         htmlFor="agree-post-payout"
                         className="text-xs leading-relaxed cursor-pointer"
                       >
-                        By accepting this contribution arrangement, you agree to continue making
-                        your scheduled contributions even after receiving your payout.
+                        By accepting this contribution arrangement ({CONTRIBUTION_AGREEMENT_VERSION}), I agree to all 7 binding group terms above and commit to completing every scheduled round.
                       </Label>
                     </div>
                     <Button
                       size="sm"
                       onClick={handleConfirmPosition}
-                      disabled={isConfirming || !agreedToObligation}
+                      disabled={
+                        isConfirming || !agreedToObligation || !acceptedCommitmentDeclaration
+                      }
                     >
                       {isConfirming ? (
                         <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
                       ) : (
                         <CheckCircle2 className="h-4 w-4 mr-1.5" />
                       )}
-                      Confirm My Position &amp; Agreement
+                      Confirm Commitment ({CONTRIBUTION_AGREEMENT_VERSION}) &amp; Accept Position #{mySlot.slot_order}
                     </Button>
                   </div>
                 ) : (
                   <p className="text-xs font-medium text-primary pt-1">
-                    ✓ You confirmed your position and agreed to continue scheduled contributions after receiving your payout.
+                    ✓ Commitment Declaration &amp; Agreement {mySlot.agreement_version || CONTRIBUTION_AGREEMENT_VERSION} accepted electronically
+                    {mySlot.confirmed_at
+                      ? ` on ${new Date(mySlot.confirmed_at).toLocaleString()}`
+                      : ''}
+                    {' '}(Position #{mySlot.slot_order} · ₦{contributionAmount.toLocaleString()}).
                   </p>
                 )}
+              </div>
+            )}
+
+            {orderSaved && slots.length > 0 && (
+              <div className="rounded-lg border bg-background p-4 space-y-2.5 text-xs">
+                <div>
+                  <p className="font-semibold text-sm">
+                    Member Commitment Declaration Records ({declarationByUserId.size}/{slots.length} signed)
+                  </p>
+                  <p className="text-muted-foreground">
+                    Electronic record of Member ID, Cycle, Agreed Amount, Collection Position, Version, and Acceptance Date recorded before cycle activation.
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b text-left text-[11px] uppercase text-muted-foreground">
+                        <th className="py-1.5 pr-3">Pos</th>
+                        <th className="py-1.5 pr-3">Member</th>
+                        <th className="py-1.5 pr-3">Agreed Amount</th>
+                        <th className="py-1.5 pr-3">Version</th>
+                        <th className="py-1.5">Acceptance Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {slots.map((s) => {
+                        const member = memberMap.get(s.user_id);
+                        const decl = declarationByUserId.get(s.user_id);
+                        return (
+                          <tr key={s.id}>
+                            <td className="py-1.5 pr-3 font-mono">
+                              #{decl?.collection_position ?? s.slot_order}
+                            </td>
+                            <td className="py-1.5 pr-3 font-medium">
+                              {s.user_id === currentUserId
+                                ? 'You'
+                                : member?.display_name || 'Member'}
+                              {s.slot_order <= 3 && (
+                                <span className="ml-1 text-[10px] text-amber-700 font-normal">
+                                  (Early)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-1.5 pr-3">
+                              ₦{Number(decl?.agreed_amount ?? contributionAmount).toLocaleString()}
+                            </td>
+                            <td className="py-1.5 pr-3">
+                              {decl?.agreement_version || (s.confirmed ? CONTRIBUTION_AGREEMENT_VERSION : '—')}
+                            </td>
+                            <td className="py-1.5">
+                              {decl?.accepted_at ? (
+                                <span className="text-primary font-medium">
+                                  {new Date(decl.accepted_at).toLocaleString()}
+                                </span>
+                              ) : (
+                                <span className="text-muted-foreground">Pending acceptance</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -2398,6 +4681,10 @@ export function RotationalGroupView({
                     ? `Waiting for all members to confirm (${confirmedCount}/${slots.length} confirmed).`
                     : !allDepositsHeld
                     ? `Verify all commitment deposits as held (${depositsHeldCount}/${slots.length} held) before starting.`
+                    : !allGuarantorsConfirmed
+                    ? `Require confirmed guarantors (${guarantorsConfirmedCount}/${slots.length} confirmed) before starting.`
+                    : !allEarlyEligible
+                    ? `${earlyEligibilityIssues.length} early position(s) (#1–#${earlyPolicyInfo.cutoff}) must meet the early-collection rule (${earlyPolicyInfo.shortLabel}) before starting.`
                     : 'All members have joined, confirmed, and satisfied setup rules. Ready to activate!'}
                 </p>
                 <Button
@@ -2407,7 +4694,9 @@ export function RotationalGroupView({
                     memberCount < requiredMembers ||
                     !orderSaved ||
                     !allConfirmed ||
-                    !allDepositsHeld
+                    !allDepositsHeld ||
+                    !allGuarantorsConfirmed ||
+                    !allEarlyEligible
                   }
                 >
                   {isStarting ? (
@@ -2477,10 +4766,42 @@ export function RotationalGroupView({
       )
     : [];
 
+  const gracePeriodDays = Math.max(0, Number(cycle.grace_period_days ?? 3));
+  const contactWindowDays = Math.max(1, Number(cycle.contact_window_days ?? 3));
+  const lateFeeAmount = Math.max(0, Number(cycle.late_fee_amount || 0));
+  const defaultPolicyInfo = getDefaultPolicyDescription(cycle.default_round_policy);
+  const defaultPolicyLabel = defaultPolicyInfo.title;
+  const strictMustBeFullCollection =
+    cycle.default_round_policy === 'strict_continuous' ||
+    cycle.default_round_policy === 'hold_until_resolved' ||
+    (cycle.require_full_collection ?? true);
+  const isSelectedShortfallBlocked = Boolean(
+    selectedRound &&
+      selectedRound.payout_status !== 'paid_out' &&
+      isPastDeadline &&
+      isStrictPayoutBlocked({
+        policy: cycle.default_round_policy,
+        requireFullCollection: cycle.require_full_collection,
+        expectedTotal: Number(selectedRound.expected_total || 0),
+        collectedTotal: selectedRoundCollected,
+      })
+  );
+  const defaultByContributionId = new Map(defaults.map((d) => [d.contribution_id, d]));
+
   const roundById = new Map(rounds.map((r) => [r.id, r]));
   const contributedByUser = new Map<string, number>();
   const remainingByUser = new Map<string, number>();
   const overdueByUser = new Map<string, { count: number; amount: number }>();
+
+  const overdueWorkflowItems: Array<{
+    contribution: RotationalContribution;
+    round: RotationalRound;
+    member: RotationalMember;
+    hasCollected: boolean;
+    slot?: RotationalSlot;
+    derived: ReturnType<typeof deriveContributionObligation>;
+  }> = [];
+  const slotMapByUserId = new Map(slots.map((s) => [s.user_id, s]));
 
   contributions.forEach((c) => {
     const paid = Number(c.amount_paid || 0);
@@ -2491,8 +4812,17 @@ export function RotationalGroupView({
     const pendingForContrib = paymentClaims.filter(
       (pc) => pc.contribution_id === c.id && pc.status === 'verification_pending'
     );
-    const deadline = round ? round.contribution_deadline || round.due_date : '';
-    const derived = deriveContributionObligation(c, pendingForContrib, deadline, todayISO);
+    const deadline =
+      c.extended_deadline || (round ? round.contribution_deadline || round.due_date : '');
+    const derived = deriveContributionObligation(
+      c,
+      pendingForContrib,
+      deadline,
+      todayISO,
+      gracePeriodDays,
+      defaultByContributionId.get(c.id),
+      lateFeeAmount
+    );
 
     remainingByUser.set(
       c.user_id,
@@ -2505,8 +4835,22 @@ export function RotationalGroupView({
         count: prev.count + 1,
         amount: prev.amount + Math.max(0, due - paid),
       });
+      const m = memberMap.get(c.user_id);
+      if (m && round) {
+        const memberSlot = slotMapByUserId.get(c.user_id);
+        overdueWorkflowItems.push({
+          contribution: c,
+          round,
+          member: m,
+          hasCollected: Boolean(memberSlot?.has_collected),
+          slot: memberSlot,
+          derived,
+        });
+      }
     }
   });
+
+  const myOverdueItems = overdueWorkflowItems.filter((item) => item.member.id === currentUserId);
 
   const collectedDefaulters = slots
     .filter((s) => s.has_collected && (overdueByUser.get(s.user_id)?.count || 0) > 0)
@@ -2537,6 +4881,27 @@ export function RotationalGroupView({
   const myTotalRemaining = remainingByUser.get(currentUserId) || 0;
   const myHasReceivedPayout = Boolean(
     mySlot?.has_collected || myPayoutRound?.payout_status === 'paid_out'
+  );
+  const myPayoutRoundContribs = myPayoutRound
+    ? contributions.filter((c) => c.round_id === myPayoutRound.id)
+    : [];
+  const myPayoutRoundCollected = myPayoutRoundContribs.reduce(
+    (sum, c) => sum + Number(c.amount_paid || 0),
+    0
+  );
+  const myPayoutRoundExpected = Number(
+    myPayoutRound?.expected_total ?? contributionAmount * totalRounds
+  );
+  const myPayoutRoundOutstanding = Math.max(0, myPayoutRoundExpected - myPayoutRoundCollected);
+  const myPayoutRoundUnpaidCount = myPayoutRoundContribs.filter(
+    (c) => Number(c.amount_due || 0) - Number(c.amount_paid || 0) > 0.01
+  ).length;
+  const isMyPayoutRoundAwaitingResolution = Boolean(
+    myPayoutRound &&
+      !myHasReceivedPayout &&
+      myPayoutRoundOutstanding > 0.01 &&
+      (myPayoutRound.round_number <= cycle.current_round ||
+        (myPayoutRound.contribution_deadline || myPayoutRound.due_date || '') <= todayISO)
   );
 
   // B. Live Collection Countdown
@@ -2725,7 +5090,295 @@ export function RotationalGroupView({
         </div>
       )}
 
-      {collectedDefaulters.length > 0 && (
+      <PendingSponsorRequestsBanner
+        groupId={groupId}
+        requests={mySponsorRequests}
+        memberMap={memberMap}
+      />
+
+      {myOverdueItems.length > 0 && (
+        <Card className="border-destructive/50 bg-destructive/5">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base sm:text-lg text-destructive flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+              Your Contribution Is Overdue
+            </CardTitle>
+            <CardDescription className="text-destructive/90">
+              Your overdue contribution is affecting the group&apos;s scheduled collection. Please make payment to avoid further escalation.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {myOverdueItems.map((item) => {
+              const periodLabel = formatPeriodHeading(
+                item.round.contribution_deadline || item.round.due_date,
+                cycle.frequency
+              );
+              const totalDueWithFee = item.derived.remaining + item.derived.lateFee;
+              const roundRecipient = memberMap.get(item.round.recipient_user_id);
+              return (
+                <div key={item.contribution.id} className="rounded-lg border bg-background p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-destructive">
+                      Your {periodLabel} ({frequencyNoun} {item.round.round_number}) contribution is overdue. Your outstanding contribution is affecting the group&apos;s scheduled collection.
+                    </p>
+                    <Badge variant="outline" className="text-[10px] border-destructive/40 text-destructive">
+                      {item.derived.defaultStage.badgeLabel}
+                    </Badge>
+                  </div>
+                  <div className="overflow-x-auto rounded border">
+                    <table className="w-full text-xs sm:text-sm">
+                      <thead className="bg-muted/40 text-[11px] uppercase text-muted-foreground border-b">
+                        <tr className="text-left">
+                          <th className="py-1.5 px-3">Description</th>
+                          <th className="py-1.5 px-3 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        <tr>
+                          <td className="py-1.5 px-3 text-muted-foreground">Expected Contribution</td>
+                          <td className="py-1.5 px-3 text-right font-medium">
+                            ₦{item.derived.amountDue.toLocaleString()}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-1.5 px-3 text-muted-foreground">Paid</td>
+                          <td className="py-1.5 px-3 text-right font-medium">
+                            ₦{item.derived.paidAmount.toLocaleString()}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-1.5 px-3 text-muted-foreground">Outstanding</td>
+                          <td className="py-1.5 px-3 text-right font-semibold text-destructive">
+                            ₦{item.derived.remaining.toLocaleString()}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-1.5 px-3 text-muted-foreground">Late Fee</td>
+                          <td className="py-1.5 px-3 text-right font-medium">
+                            ₦{item.derived.lateFee.toLocaleString()}
+                          </td>
+                        </tr>
+                        <tr className="bg-muted/20">
+                          <td className="py-2 px-3 font-semibold">Total Due</td>
+                          <td className="py-2 px-3 text-right font-bold text-destructive">
+                            ₦{totalDueWithFee.toLocaleString()}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-muted-foreground">
+                      {item.contribution.extended_deadline
+                        ? `Extended deadline: ${item.contribution.extended_deadline}`
+                        : item.derived.inGracePeriod
+                        ? `Grace period: ${item.derived.graceDaysLeft} day(s) remaining`
+                        : `${item.derived.daysPastDeadline} day(s) past deadline`}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => setSelectedRoundNumber(item.round.round_number)}
+                      >
+                        View {frequencyNoun} {item.round.round_number}
+                      </Button>
+                      <SubmitPaymentClaimDialog
+                        contribution={item.contribution}
+                        groupId={groupId}
+                        roundLabel={`${frequencyNoun} ${item.round.round_number}`}
+                        recipientName={roundRecipient?.display_name || 'Recipient'}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      )}
+
+      {isAdmin && overdueWorkflowItems.length > 0 && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-50/70 p-4 text-xs text-amber-950 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-semibold text-sm flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 text-amber-700" />
+              Contribution Default Detected ({overdueWorkflowItems.length} overdue)
+            </p>
+            <span className="text-[11px] font-medium text-amber-900">
+              Grace Period: {gracePeriodDays} day(s) · Contact Window: {contactWindowDays} day(s)
+              {lateFeeAmount > 0 ? ` · Flat Late Fee: ₦${lateFeeAmount.toLocaleString()}` : ''} ·{' '}
+              {defaultPolicyLabel}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 text-[10px]">
+            {SIX_DEFAULT_STAGES.map((st) => (
+              <div key={st.stage} className="rounded border bg-background/80 px-2 py-1">
+                <p className="font-semibold text-foreground">{st.badgeLabel}</p>
+                <p className="text-muted-foreground">{st.systemAction}</p>
+              </div>
+            ))}
+          </div>
+          {overdueWorkflowItems.length > 0 && (() => {
+            const maxDaysOverdue = Math.max(
+              ...overdueWorkflowItems.map((i) => i.derived.daysPastDeadline)
+            );
+            const timeline = buildResolutionTimeline({
+              gracePeriodDays,
+              contactWindowDays,
+              daysPastDeadline: maxDaysOverdue,
+            });
+            return (
+              <div className="rounded border bg-background/90 p-2.5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-foreground">
+                    Strict Default Resolution Timeline (Currently Day {timeline.currentDayNumber}:{' '}
+                    {timeline.currentMilestone.action})
+                  </span>
+                  <span className="text-muted-foreground">
+                    Scheduled recipient position stays non-transferable
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 text-[10px]">
+                  {timeline.milestones.map((m) => (
+                    <div
+                      key={m.key}
+                      className={`rounded border px-2 py-1 ${
+                        m.isActive
+                          ? 'border-amber-600 bg-amber-100/70 text-amber-950 font-medium'
+                          : m.isCompleted
+                          ? 'border-primary/30 bg-primary/5 text-foreground'
+                          : 'bg-muted/30 text-muted-foreground'
+                      }`}
+                    >
+                      <p className="font-semibold">{m.periodLabel}</p>
+                      <p className="leading-tight">{m.action}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+          <ul className="space-y-2">
+            {overdueWorkflowItems.map((item) => {
+              const memberTotalOwed = remainingByUser.get(item.member.id) || item.derived.remaining;
+              const reminderText = item.derived.inGracePeriod
+                ? `Grace Period Notice: Your ${groupName} (${frequencyNoun} ${item.round.round_number}) contribution of ₦${item.derived.remaining.toLocaleString()} is overdue. You have ${item.derived.graceDaysLeft} day(s) in the ${gracePeriodDays}-day grace period to pay without escalation.`
+                : `Your ${formatPeriodHeading(item.round.contribution_deadline || item.round.due_date, cycle.frequency)} contribution of ₦${item.derived.remaining.toLocaleString()}${item.derived.lateFee > 0 ? ` (+ ₦${item.derived.lateFee.toLocaleString()} flat late fee)` : ''} in ${groupName} is overdue (${item.derived.daysPastDeadline} day(s) past deadline). Your outstanding contribution is affecting the group's scheduled collection. Please make payment to avoid further escalation.`;
+              const contactMessage = `Hello ${item.member.display_name || 'Member'}, following up from ${groupName} regarding your overdue ${frequencyNoun} ${item.round.round_number} contribution of ₦${item.derived.remaining.toLocaleString()}. Please reach out if you need to coordinate payment.`;
+              return (
+                <li
+                  key={item.contribution.id}
+                  className="flex flex-col gap-2.5 rounded border bg-background p-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-semibold text-sm text-foreground">
+                          {item.member.id === currentUserId
+                            ? 'You'
+                            : item.member.display_name || 'Member'}
+                        </p>
+                        <Badge variant="outline" className="border-amber-500/40 text-amber-900 text-[10px]">
+                          {item.derived.defaultStage.badgeLabel}
+                        </Badge>
+                        {item.hasCollected && (
+                          <Badge variant="destructive" className="text-[10px]">
+                            Already Collected · Remaining Cycle Debt: ₦{memberTotalOwed.toLocaleString()}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Collection Position: <strong>{item.slot?.slot_order ?? '—'}</strong> ·{' '}
+                        Outstanding: <strong className="text-destructive">₦{item.derived.remaining.toLocaleString()}</strong> ·{' '}
+                        Days Overdue: <strong>{item.derived.daysPastDeadline}</strong>
+                        {item.derived.lateFee > 0 && ` · Flat Late Fee: ₦${item.derived.lateFee.toLocaleString()}`}
+                        {item.contribution.extended_deadline && ` · Extended to ${item.contribution.extended_deadline}`}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {item.derived.defaultRecord
+                          ? `${item.derived.defaultStage.systemAction}: ${item.derived.defaultRecord.notes || 'Default under resolution'}`
+                          : item.derived.inGracePeriod
+                          ? `Stage 2 (Grace Period): ${item.derived.graceDaysLeft} day(s) left before Stage 3 default`
+                          : `Stage 3 Ready: ${item.derived.daysPastDeadline} day(s) past deadline`}
+                      </p>
+                    </div>
+                  </div>
+                  {item.member.id !== currentUserId && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t">
+                      <Button asChild variant="outline" size="sm" className="h-7 px-2 text-xs">
+                        <a
+                          href={buildWhatsAppUrl(item.member.phone_number, reminderText)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <Send className="h-3 w-3 mr-1" />
+                          Send Reminder
+                        </a>
+                      </Button>
+                      <Button asChild variant="outline" size="sm" className="h-7 px-2 text-xs">
+                        <a
+                          href={buildWhatsAppUrl(item.member.phone_number, contactMessage)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <Phone className="h-3 w-3 mr-1" />
+                          Contact Member
+                        </a>
+                      </Button>
+                      <GrantExtensionDialog
+                        groupId={groupId}
+                        contributionId={item.contribution.id}
+                        memberName={item.member.display_name || 'Member'}
+                        roundLabel={`${frequencyNoun} ${item.round.round_number}`}
+                      />
+                      <RecordRotationalContributionDialog
+                        contribution={item.contribution}
+                        groupId={groupId}
+                        roundLabel={`${frequencyNoun} ${item.round.round_number}`}
+                        memberName={item.member.display_name || 'Member'}
+                      />
+                      <RecordDefaultDialog
+                        groupId={groupId}
+                        contributionId={item.contribution.id}
+                        memberName={item.member.display_name || 'Member'}
+                        roundLabel={`${frequencyNoun} ${item.round.round_number}`}
+                        amountOwed={item.derived.remaining}
+                        lateFeeAmount={lateFeeAmount}
+                        graceDays={gracePeriodDays}
+                        existingDefault={item.derived.defaultRecord}
+                      />
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="rounded border bg-background/80 p-2.5 text-[11px] text-muted-foreground space-y-1">
+            <p className="font-semibold text-foreground">
+              Member Default Escalation &amp; Permanent Obligation Rule
+            </p>
+            <p>
+              1. Unresolved financial obligation preserved · 2. Contribution record reflects default · 3. Group notified per privacy rules · 4. Admin can initiate formal dispute · 5. Group can pursue recovery through an agreed lawful process. Members who have collected cannot delete their account, leave, or be removed to erase debts.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {!isAdmin && overdueWorkflowItems.length > 0 && myOverdueItems.length < overdueWorkflowItems.length && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-50/70 p-3.5 text-xs text-amber-950 space-y-1">
+          <p className="font-semibold">Group Default &amp; Privacy Notification</p>
+          <p>
+            {cycle.history_visibility === 'hidden'
+              ? `${overdueWorkflowItems.length} contribution(s) are past deadline and under Admin default resolution. Individual member details remain hidden per group privacy rules.`
+              : `${overdueWorkflowItems.length} overdue contribution(s) are currently under ${defaultPolicyLabel} and group dispute/recovery procedures (${overdueWorkflowItems.filter((i) => i.derived.defaultRecord).length} formally escalated).`}
+          </p>
+        </div>
+      )}
+
+      {isAdmin && collectedDefaulters.length > 0 && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive flex items-start gap-3">
           <AlertTriangle className="h-5 w-5 flex-shrink-0 mt-0.5" />
           <div className="space-y-1">
@@ -2752,11 +5405,19 @@ export function RotationalGroupView({
           <strong className="text-foreground">{totalRounds} members</strong> ·{' '}
           <strong className="text-foreground">{frequencyLabel}</strong>
         </span>
-        <span className="font-medium text-primary">
-          {cycle.status === 'completed'
-            ? `Completed (${totalRounds} of ${totalRounds} rounds)`
-            : `Current Round: ${cycle.current_round} of ${totalRounds}`}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="secondary" className="text-[11px]">
+            Collect your turn, honour your commitment
+          </Badge>
+          <Badge variant="outline" title={getProtectionSummary(cycle).description}>
+            {getProtectionSummary(cycle).title}
+          </Badge>
+          <span className="font-medium text-primary">
+            {cycle.status === 'completed'
+              ? `Completed (${totalRounds} of ${totalRounds} rounds)`
+              : `Current Round: ${cycle.current_round} of ${totalRounds}`}
+          </span>
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-4">
@@ -2842,6 +5503,53 @@ export function RotationalGroupView({
                     onSelectRound={setSelectedRoundNumber}
                   />
                 )}
+                <RegisterPayoutAccountDialog
+                  groupId={groupId}
+                  cycleId={cycle.id}
+                  existingAccount={myPayoutAccount}
+                  hasAnySavedAccounts={myPayoutAccounts.length > 0}
+                  registeredPhoneNumber={senderPhoneNumber}
+                  compact
+                />
+                <Dialog>
+                  <DialogTrigger asChild>
+                    <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
+                      Agreement ({mySlot.agreement_version || CONTRIBUTION_AGREEMENT_VERSION})
+                    </Button>
+                  </DialogTrigger>
+                  <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+                    <DialogHeader>
+                      <DialogTitle>Signed Contribution Agreement</DialogTitle>
+                      <DialogDescription>
+                        Your agreed participation terms for {groupName}.
+                      </DialogDescription>
+                    </DialogHeader>
+                    <ContributionAgreementTerms
+                      groupName={groupName}
+                      contributionAmount={contributionAmount}
+                      frequencyNoun={frequencyNoun}
+                      frequencyLabel={frequencyLabel}
+                      totalMembers={totalRounds}
+                      durationLabel={getDurationLabel(
+                        totalRounds,
+                        cycle.frequency,
+                        cycle.custom_interval_days
+                      )}
+                      poolAmount={contributionAmount * totalRounds}
+                      assignedPosition={mySlot.slot_order}
+                      expectedCollectionLabel={
+                        myPayoutRound
+                          ? `${formatPeriodHeading(
+                              myPayoutRound.due_date,
+                              cycle.frequency
+                            )} (${new Date(myPayoutRound.due_date).toLocaleDateString()})`
+                          : 'Scheduled'
+                      }
+                      agreementVersion={mySlot.agreement_version || CONTRIBUTION_AGREEMENT_VERSION}
+                      acceptedAt={mySlot.confirmed_at || null}
+                    />
+                  </DialogContent>
+                </Dialog>
               </div>
             </div>
           </CardHeader>
@@ -2880,6 +5588,8 @@ export function RotationalGroupView({
                     ? mySlot.collected_at
                       ? `Paid (${new Date(mySlot.collected_at).toLocaleDateString()})`
                       : 'Already Paid Out'
+                    : isMyPayoutRoundAwaitingResolution
+                    ? 'Awaiting Resolution'
                     : `Pending (${frequencyNoun} ${mySlot.slot_order})`}
                 </p>
               </div>
@@ -2888,8 +5598,217 @@ export function RotationalGroupView({
         </Card>
       )}
 
-      <div className="grid gap-8 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-6">
+      {myPayoutRound && isMyPayoutRoundAwaitingResolution && (
+        <Card className="border-amber-500/40 bg-amber-50/40">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-base sm:text-lg">
+                  Your Collection Is Awaiting Full Funding
+                </CardTitle>
+                <CardDescription>
+                  Scheduled for {frequencyNoun} {myPayoutRound.round_number} (
+                  {formatPeriodHeading(myPayoutRound.due_date, cycle.frequency)}). Payout will not be marked completed until full funding is verified.
+                </CardDescription>
+              </div>
+              <Badge variant="outline" className="border-amber-500/40 text-amber-900">
+                Awaiting Resolution
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="overflow-x-auto rounded border bg-background">
+              <table className="w-full text-xs sm:text-sm">
+                <thead className="bg-muted/40 text-[11px] uppercase text-muted-foreground border-b">
+                  <tr className="text-left">
+                    <th className="py-1.5 px-3">Description</th>
+                    <th className="py-1.5 px-3 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  <tr>
+                    <td className="py-1.5 px-3 text-muted-foreground">Expected Collection</td>
+                    <td className="py-1.5 px-3 text-right font-semibold">
+                      ₦{myPayoutRoundExpected.toLocaleString()}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-1.5 px-3 text-muted-foreground">Confirmed Contributions</td>
+                    <td className="py-1.5 px-3 text-right font-semibold text-primary">
+                      ₦{myPayoutRoundCollected.toLocaleString()}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-1.5 px-3 text-muted-foreground">Outstanding</td>
+                    <td className="py-1.5 px-3 text-right font-semibold text-destructive">
+                      ₦{myPayoutRoundOutstanding.toLocaleString()}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-1.5 px-3 text-muted-foreground">Collection Status</td>
+                    <td className="py-1.5 px-3 text-right font-semibold text-amber-900">
+                      Awaiting Resolution
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {myPayoutRoundUnpaidCount} contribution(s) are currently outstanding before full funding is complete. Individual personal details remain private.
+            </p>
+            <p className="text-xs font-medium text-foreground rounded border bg-background px-2.5 py-2">
+              Position Protected: Your #{myPayoutRound.round_number} collection position remains assigned exclusively to you and will not be transferred because another member defaulted. Subsequent rounds can still open while your payout awaits full funding.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {(() => {
+        const cycleTotalCollected = contributions.reduce(
+          (sum, c) => sum + Number(c.amount_paid || 0),
+          0
+        );
+        const openedRoundIds = new Set(
+          rounds
+            .filter(
+              (r) =>
+                cycle.status === 'completed' || r.round_number <= Number(cycle.current_round || 1)
+            )
+            .map((r) => r.id)
+        );
+        const cycleTotalOutstanding = contributions
+          .filter((c) => openedRoundIds.has(c.round_id))
+          .reduce(
+            (sum, c) => sum + Math.max(0, Number(c.amount_due || 0) - Number(c.amount_paid || 0)),
+            0
+          );
+        const nextCollectionRound =
+          cycle.status === 'active'
+            ? rounds.find((r) => r.round_number === Number(cycle.current_round || 1) + 1) || null
+            : null;
+        const nextCollectionRecipient = nextCollectionRound
+          ? memberMap.get(nextCollectionRound.recipient_user_id)
+          : null;
+        const activeTurnRound =
+          rounds.find((r) => r.round_number === Number(cycle.current_round || 1)) ||
+          selectedRound ||
+          null;
+        const activeTurnRecipient = activeTurnRound
+          ? memberMap.get(activeTurnRound.recipient_user_id)
+          : null;
+        const activeTurnCollected = activeTurnRound
+          ? contributions
+              .filter((c) => c.round_id === activeTurnRound.id)
+              .reduce((sum, c) => sum + Number(c.amount_paid || 0), 0)
+          : 0;
+        const activeTurnExpected = activeTurnRound ? Number(activeTurnRound.expected_total || 0) : 0;
+        const activeTurnOutstanding = Math.max(0, activeTurnExpected - activeTurnCollected);
+        const activeTurnPendingClaimsCount = activeTurnRound
+          ? paymentClaims.filter(
+              (pc) => pc.round_id === activeTurnRound.id && pc.status === 'verification_pending'
+            ).length
+          : 0;
+        const totalOverdueAmount = overdueWorkflowItems.reduce(
+          (sum, item) => sum + item.derived.remaining,
+          0
+        );
+        const overdueMemberCount = new Set(overdueWorkflowItems.map((i) => i.member.id)).size;
+        const openDefaults = defaults.filter((d) => d.status !== 'resolved');
+        const replacementAuditEvents = orderHistory.filter((h) =>
+          h.reason.toUpperCase().includes('REPLACEMENT')
+        );
+        const totalResolvedAmount = defaultResolutions.reduce(
+          (sum, r) => sum + Number(r.amount_resolved || 0),
+          0
+        );
+
+        return (
+          <Tabs
+            value={activeDashboardSection}
+            onValueChange={(v) =>
+              setActiveDashboardSection(v as 'overview' | 'payouts' | 'defaults')
+            }
+            className="space-y-6"
+          >
+            <TabsList className="grid w-full grid-cols-1 sm:grid-cols-3 h-auto gap-1 p-1">
+              <TabsTrigger value="overview" className="py-2 text-xs sm:text-sm">
+                Contribution Overview
+              </TabsTrigger>
+              <TabsTrigger value="payouts" className="py-2 text-xs sm:text-sm">
+                Payout Management
+              </TabsTrigger>
+              <TabsTrigger value="defaults" className="py-2 text-xs sm:text-sm flex items-center gap-1.5">
+                <span>Default &amp; Resolution Centre</span>
+                {(overdueWorkflowItems.length > 0 || openDefaults.length > 0) && (
+                  <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">
+                    {Math.max(overdueWorkflowItems.length, openDefaults.length)}
+                  </Badge>
+                )}
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="overview" className="space-y-6 mt-0">
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base">Contribution Overview</CardTitle>
+                  <CardDescription className="text-xs">
+                    Live cycle totals, current round standing, and scheduled collection order.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-sm">
+                    <div>
+                      <p className="text-xs text-muted-foreground">Total Members</p>
+                      <p className="font-bold text-lg">{totalRounds}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">{frequencyNoun} Contribution</p>
+                      <p className="font-bold text-lg">₦{contributionAmount.toLocaleString()}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Current Round</p>
+                      <p className="font-bold text-lg">
+                        {cycle.status === 'completed'
+                          ? `${totalRounds} of ${totalRounds}`
+                          : `${cycle.current_round} of ${totalRounds}`}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Total Collected</p>
+                      <p className="font-bold text-lg text-primary">
+                        ₦{cycleTotalCollected.toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Outstanding Contributions</p>
+                      <p
+                        className={`font-bold text-lg ${
+                          cycleTotalOutstanding > 0 ? 'text-destructive' : ''
+                        }`}
+                      >
+                        ₦{cycleTotalOutstanding.toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Next Collection Recipient</p>
+                      <p className="font-semibold text-sm leading-tight mt-0.5">
+                        {cycle.status === 'completed'
+                          ? 'Cycle Completed'
+                          : nextCollectionRound
+                          ? `${
+                              nextCollectionRecipient?.id === currentUserId
+                                ? 'You'
+                                : nextCollectionRecipient?.display_name || 'Member'
+                            } (${frequencyNoun} ${nextCollectionRound.round_number})`
+                          : 'Final Round Active'}
+                      </p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <div className="grid gap-8 lg:grid-cols-3">
+                <div className="lg:col-span-2 space-y-6">
           {selectedRound && (
             <Card>
               <CardHeader>
@@ -2921,7 +5840,13 @@ export function RotationalGroupView({
                     </CardDescription>
                   </div>
                   <Badge
-                    variant={selectedRound.payout_status === 'paid_out' ? 'outline' : 'secondary'}
+                    variant={
+                      isSelectedShortfallBlocked
+                        ? 'destructive'
+                        : selectedRound.payout_status === 'paid_out'
+                        ? 'outline'
+                        : 'secondary'
+                    }
                     className={
                       selectedRound.payout_status === 'paid_out'
                         ? 'text-primary border-primary/30'
@@ -2932,6 +5857,8 @@ export function RotationalGroupView({
                   >
                     {selectedRound.payout_status === 'paid_out'
                       ? 'Successfully Paid'
+                      : isSelectedShortfallBlocked
+                      ? 'Collection Shortfall – Payout Blocked'
                       : selectedRound.payout_status === 'ready_for_payout'
                       ? 'Ready for Payout'
                       : 'Awaiting Collection'}
@@ -2939,6 +5866,46 @@ export function RotationalGroupView({
                 </div>
               </CardHeader>
               <CardContent className="space-y-5">
+                {isSelectedShortfallBlocked && (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3.5 text-xs space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-destructive flex items-center gap-1.5">
+                        <Lock className="h-3.5 w-3.5" />
+                        Collection Shortfall – Payout Blocked (No Reserve Fund)
+                      </span>
+                      <Badge variant="destructive" className="text-[10px]">
+                        Blocked
+                      </Badge>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded border bg-background p-2.5">
+                      <div>
+                        <p className="text-[11px] text-muted-foreground">Expected Collection</p>
+                        <p className="font-semibold">
+                          ₦{Number(selectedRound.expected_total).toLocaleString()}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-muted-foreground">Amount Collected</p>
+                        <p className="font-semibold text-primary">
+                          ₦{selectedRoundCollected.toLocaleString()}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-muted-foreground">Outstanding Shortfall</p>
+                        <p className="font-semibold text-destructive">
+                          ₦{selectedRoundOutstanding.toLocaleString()}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-muted-foreground">Payout Status</p>
+                        <p className="font-semibold text-destructive">Blocked</p>
+                      </div>
+                    </div>
+                    <p className="text-muted-foreground">
+                      Strict Rotation with Continuous Collection: Subsequent rounds stay open so members can keep contributing cleanly, while this underfunded payout cannot be authorized until the full ₦{Number(selectedRound.expected_total).toLocaleString()} is collected.
+                    </p>
+                  </div>
+                )}
                 <div className="rounded-lg border bg-muted/30 p-3 space-y-3">
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                     <div>
@@ -3086,28 +6053,29 @@ export function RotationalGroupView({
                     const member = memberMap.get(contrib.user_id);
                     if (!member) return null;
                     const isSelf = member.id === currentUserId;
-                    const paidAmount = Number(contrib.amount_paid || 0);
-                    const remaining = Math.max(
-                      0,
-                      Number(contrib.amount_due) - paidAmount
-                    );
                     const memberLabel = member.display_name || 'Member';
-                    const isConfirmed =
-                      contrib.status === 'confirmed' ||
-                      contrib.status === 'paid' ||
-                      remaining <= 0.01;
                     const pendingClaimsForMember = pendingClaimsForRound.filter(
                       (c) => c.contribution_id === contrib.id
                     );
                     const confirmedClaimsForMember = paymentClaims.filter(
                       (c) => c.contribution_id === contrib.id && c.status === 'confirmed'
                     );
-                    const hasPendingClaim =
-                      pendingClaimsForMember.length > 0 ||
-                      contrib.status === 'verification_pending' ||
-                      contrib.status === 'payment_submitted';
-                    const isPartiallyPaid = !isConfirmed && paidAmount > 0;
-                    const isOverdue = !isConfirmed && !hasPendingClaim && isPastDeadline;
+                    const {
+                      paidAmount,
+                      remaining,
+                      isConfirmed,
+                      hasPendingClaim,
+                      isPartiallyPaid,
+                      isOverdue,
+                      daysPastDeadline,
+                    } = deriveContributionObligation(
+                      contrib,
+                      pendingClaimsForMember,
+                      selectedRoundDeadline,
+                      todayISO,
+                      gracePeriodDays,
+                      defaultByContributionId.get(contrib.id)
+                    );
 
                     const canRemind =
                       isAdmin &&
@@ -3164,9 +6132,13 @@ export function RotationalGroupView({
                                   Partially Paid
                                 </Badge>
                               )}
-                              {isOverdue && (
+                               {isOverdue && (
                                 <Badge variant="destructive">
-                                  Overdue
+                                  {daysPastDeadline <= gracePeriodDays
+                                    ? `Overdue (${Math.max(0, gracePeriodDays - daysPastDeadline)}d grace)`
+                                    : defaultByContributionId.has(contrib.id)
+                                    ? 'Default Recorded'
+                                    : 'Overdue · Escalate'}
                                 </Badge>
                               )}
                               {!hasPendingClaim && !isPartiallyPaid && !isOverdue && (
@@ -3292,6 +6264,7 @@ export function RotationalGroupView({
                       <th className="py-2 pr-3">Collection Date</th>
                       <th className="py-2 pr-3">Deadline</th>
                       <th className="py-2 pr-3">Pool</th>
+                      <th className="py-2 pr-3">Account Visibility</th>
                       <th className="py-2">Status</th>
                     </tr>
                   </thead>
@@ -3299,6 +6272,10 @@ export function RotationalGroupView({
                     {rounds.map((round) => {
                       const recipient = memberMap.get(round.recipient_user_id);
                       const isSelected = selectedRound?.id === round.id;
+                      const isActiveAccountRound =
+                        cycle.status === 'active' &&
+                        round.round_number === cycle.current_round &&
+                        round.payout_status !== 'paid_out';
                       return (
                         <tr
                           key={round.id}
@@ -3325,6 +6302,21 @@ export function RotationalGroupView({
                           </td>
                           <td className="py-2.5 pr-3">
                             ₦{Number(round.expected_total).toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {isActiveAccountRound ? (
+                              <Badge variant="outline" className="text-primary border-primary/30 text-[11px]">
+                                Visible (Active Turn)
+                              </Badge>
+                            ) : round.payout_status === 'paid_out' ? (
+                              <Badge variant="secondary" className="text-[11px]">
+                                Hidden (Revoked)
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-muted-foreground text-[11px]">
+                                Hidden
+                              </Badge>
+                            )}
                           </td>
                           <td className="py-2.5">
                             <Badge
@@ -3563,6 +6555,167 @@ export function RotationalGroupView({
                     )}
                   </p>
                 )}
+                {(() => {
+                  const recipientId = selectedRound.recipient_user_id;
+                  const isRecipientSelf = recipientId === currentUserId;
+                  const isTurnOpen =
+                    cycle.status === 'active' &&
+                    selectedRound.round_number === cycle.current_round &&
+                    selectedRound.payout_status !== 'paid_out';
+                  const clientRevealed =
+                    revealedRoundAccount?.roundId === selectedRound.id
+                      ? revealedRoundAccount.account
+                      : null;
+                  const serverTurnAccount =
+                    turnPayoutAccount && turnPayoutAccount.user_id === recipientId
+                      ? turnPayoutAccount
+                      : null;
+                  const activeTurnRoundForPay = activeTurnRound;
+                  const unlockedAccount =
+                    isTurnOpen && (clientRevealed || serverTurnAccount)
+                      ? clientRevealed || serverTurnAccount
+                      : isRecipientSelf && myPayoutAccount
+                        ? revealedOwnAccount || myPayoutAccount
+                        : null;
+                  void activeTurnRoundForPay;
+                  const isOwnMaskedPreview = Boolean(
+                    unlockedAccount &&
+                      isRecipientSelf &&
+                      !isTurnOpen &&
+                      !revealedOwnAccount &&
+                      unlockedAccount.is_masked
+                  );
+                  const hasRegistered = registeredPayoutSet.has(recipientId);
+
+                  if (unlockedAccount) {
+                    return (
+                      <div className="rounded-md border border-primary/30 bg-primary/5 p-3 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-primary flex items-center gap-1.5">
+                            <Landmark className="h-3.5 w-3.5" />
+                            {isTurnOpen
+                              ? `CURRENT COLLECTION RECIPIENT · Round #${selectedRound.round_number}`
+                              : 'Your Registered Payout Account (Encrypted)'}
+                          </span>
+                          {isRecipientSelf && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-2 text-[11px]"
+                              disabled={isRevealingOwnAccount}
+                              onClick={() => {
+                                if (revealedOwnAccount) {
+                                  setRevealedOwnAccount(null);
+                                  return;
+                                }
+                                startRevealOwnAccountTransition(async () => {
+                                  const res = await revealOwnPayoutAccount({ groupId });
+                                  if (res?.error || !res?.account) {
+                                    toast({
+                                      variant: 'destructive',
+                                      title: 'Could not reveal account number',
+                                      description: res?.error || 'Unable to decrypt your saved details.',
+                                    });
+                                    return;
+                                  }
+                                  setRevealedOwnAccount(res.account);
+                                });
+                              }}
+                            >
+                              {isRevealingOwnAccount ? (
+                                <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                              ) : (
+                                <Eye className="h-3 w-3 mr-1" />
+                              )}
+                              {revealedOwnAccount ? 'Hide' : 'Reveal Full'}
+                            </Button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1 text-foreground">
+                          <span className="text-muted-foreground">Bank Name:</span>
+                          <span className="text-right font-medium">{unlockedAccount.bank_name}</span>
+                          <span className="text-muted-foreground">Account Number:</span>
+                          <span className="text-right font-mono font-semibold flex items-center justify-end gap-1.5">
+                            {unlockedAccount.account_number}
+                            {!isOwnMaskedPreview && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(unlockedAccount.account_number);
+                                  toast({ title: 'Account number copied' });
+                                }}
+                                className="text-primary hover:underline text-[11px] font-sans"
+                                title="Copy account number"
+                              >
+                                Copy
+                              </button>
+                            )}
+                          </span>
+                          <span className="text-muted-foreground">Account Name:</span>
+                          <span className="text-right font-medium">{unlockedAccount.account_name}</span>
+                          {unlockedAccount.account_type && (
+                            <>
+                              <span className="text-muted-foreground">Account Type:</span>
+                              <span className="text-right font-medium">{unlockedAccount.account_type}</span>
+                            </>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground pt-1 border-t">
+                          {isTurnOpen
+                            ? 'Visibility auto-revokes once payout is confirmed and Round #' +
+                              selectedRound.round_number +
+                              ' completes.'
+                            : `Private & AES-256-GCM encrypted at rest — hidden from Admin and members until Round #${selectedRound.round_number} becomes active.`}
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="rounded-md border bg-muted/30 p-2.5 text-xs space-y-2">
+                      <div className="flex items-start gap-2 text-muted-foreground">
+                        <Lock className="h-3.5 w-3.5 mt-0.5 flex-shrink-0 text-primary" />
+                        <span>
+                          {hasRegistered
+                            ? selectedRound.payout_status === 'paid_out'
+                              ? 'Round Completed · Payout confirmed and bank details are hidden again.'
+                              : isTurnOpen
+                                ? `Active Collection Turn (Round #${selectedRound.round_number}) · Recipient payout account is ready. Reveal to view bank details (access is logged).`
+                                : `Hidden · Unlocks only after Round #${cycle.current_round} payout completes and Round #${selectedRound.round_number} becomes active.`
+                            : 'Collector has not registered a payout account yet.'}
+                        </span>
+                      </div>
+                      {isTurnOpen && hasRegistered && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="w-full h-8 text-xs"
+                          disabled={isRevealingPayout}
+                          onClick={() => handleRevealRoundAccount(selectedRound.id)}
+                        >
+                          {isRevealingPayout ? (
+                            <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5 mr-1.5" />
+                          )}
+                          View Active Recipient Bank Details
+                        </Button>
+                      )}
+                      {isRecipientSelf && !hasRegistered && (
+                        <RegisterPayoutAccountDialog
+                          groupId={groupId}
+                          cycleId={cycle.id}
+                          existingAccount={myPayoutAccount}
+                          hasAnySavedAccounts={myPayoutAccounts.length > 0}
+                          registeredPhoneNumber={senderPhoneNumber}
+                          compact
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
                 {selectedRound.payout_status === 'paid_out' && (
                   <div className="rounded-md bg-background/80 border p-2.5 text-xs space-y-1">
                     <p className="font-semibold text-primary">
@@ -3596,7 +6749,7 @@ export function RotationalGroupView({
                       roundLabel={selectedRoundLabel}
                       recipientName={selectedRecipient?.display_name || 'Recipient'}
                       totalCollected={selectedRoundCollected}
-                      requireFullCollection={cycle.require_full_collection ?? true}
+                      requireFullCollection={strictMustBeFullCollection}
                     />
                   </div>
                 )}
@@ -3614,6 +6767,7 @@ export function RotationalGroupView({
                       groupId={groupId}
                       slots={slots}
                       memberMap={memberMap}
+                      currentRound={cycle.current_round}
                     />
                     <ReplaceMemberDialog
                       groupId={groupId}
@@ -3621,6 +6775,7 @@ export function RotationalGroupView({
                       members={members}
                       memberMap={memberMap}
                       remainingByUser={remainingByUser}
+                      contributedByUser={contributedByUser}
                     />
                   </div>
                 )}
@@ -3656,9 +6811,18 @@ export function RotationalGroupView({
                           <AvatarFallback>{getInitials(member.display_name)}</AvatarFallback>
                         </Avatar>
                         <div>
-                          <p className="font-medium">
-                            {isSelf ? 'You' : member.display_name || 'Member'}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-medium">
+                              {isSelf ? 'You' : member.display_name || 'Member'}
+                            </p>
+                            {canViewIndividualHistory && (
+                              <MemberReliabilityDialog
+                                memberName={member.display_name || 'Member'}
+                                isSelf={isSelf}
+                                record={reliabilityRecords[member.id]}
+                              />
+                            )}
+                          </div>
                           <p className="text-xs text-muted-foreground">
                             Paid: ₦{totalContributed.toLocaleString()}
                             {totalRemaining > 0 && ` · Owed: ₦${totalRemaining.toLocaleString()}`}
@@ -3714,11 +6878,99 @@ export function RotationalGroupView({
                             isAdmin={isAdmin}
                           />
                         )}
+                        {(isAdmin || (slot.sponsor_user_id && slot.sponsor_status !== 'none')) && (
+                          <MemberSponsorDialog
+                            groupId={groupId}
+                            slot={slot}
+                            memberName={member.display_name || 'Member'}
+                            members={members}
+                            memberMap={memberMap}
+                            isAdmin={isAdmin}
+                          />
+                        )}
                       </div>
                     </li>
                   );
                 })}
               </ul>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Handshake className="h-4 w-4 text-primary" />
+                Optional Member Sponsors
+              </CardTitle>
+              <CardDescription>
+                Social-trust endorsements by existing group members. Sponsorship signals trust and
+                does not create automatic financial liability (separate from formal guarantors).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              {slots.filter((s) => s.sponsor_user_id && s.sponsor_status !== 'none').length === 0 ? (
+                <p className="text-muted-foreground">
+                  No member sponsors requested yet. Admins can request a sponsor from any member
+                  row above.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {slots
+                    .filter((s) => s.sponsor_user_id && s.sponsor_status !== 'none')
+                    .map((slot) => {
+                      const member = memberMap.get(slot.user_id);
+                      const sponsor = slot.sponsor_user_id
+                        ? memberMap.get(slot.sponsor_user_id)
+                        : null;
+                      if (!member || !sponsor) return null;
+                      return (
+                        <li
+                          key={`sponsor-${slot.id}`}
+                          className="rounded border bg-muted/20 p-2.5 space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold">
+                              #{slot.slot_order}{' '}
+                              {member.id === currentUserId
+                                ? 'You'
+                                : member.display_name || 'Member'}
+                            </span>
+                            <Badge
+                              variant={
+                                slot.sponsor_status === 'confirmed'
+                                  ? 'outline'
+                                  : slot.sponsor_status === 'declined'
+                                  ? 'destructive'
+                                  : 'secondary'
+                              }
+                              className={
+                                slot.sponsor_status === 'confirmed'
+                                  ? 'text-primary border-primary/30'
+                                  : ''
+                              }
+                            >
+                              {slot.sponsor_status === 'confirmed'
+                                ? 'Sponsored ✓'
+                                : slot.sponsor_status === 'declined'
+                                ? 'Declined'
+                                : 'Requested'}
+                            </Badge>
+                          </div>
+                          <p className="text-muted-foreground">
+                            Sponsor:{' '}
+                            <strong className="text-foreground">
+                              {sponsor.id === currentUserId
+                                ? 'You'
+                                : sponsor.display_name || 'Member'}
+                            </strong>
+                            {slot.sponsor_confirmed_at &&
+                              ` · Confirmed ${new Date(slot.sponsor_confirmed_at).toLocaleDateString()}`}
+                          </p>
+                        </li>
+                      );
+                    })}
+                </ul>
+              )}
             </CardContent>
           </Card>
 
@@ -3913,8 +7165,721 @@ export function RotationalGroupView({
               </CardContent>
             </Card>
           )}
+
+          {isAdmin && pendingPayoutOtpRequests.length > 0 && (
+            <Card className="border-amber-500/35 bg-amber-50/40 dark:bg-amber-950/20">
+              <CardHeader className="pb-2">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ShieldCheck className="h-4 w-4 text-amber-600" />
+                  Bank Change Verification Requests
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Guest members changing their saved payout account need a 6-digit one-time code sent to their registered WhatsApp number.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2 text-xs">
+                {pendingPayoutOtpRequests.map((req) => {
+                  const requester = memberMap.get(req.user_id);
+                  return (
+                    <div
+                      key={req.id}
+                      className="rounded-md border bg-background p-2.5 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-medium text-foreground">
+                          {requester?.display_name || 'Member'}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Requested {new Date(req.created_at).toLocaleString()}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs"
+                        disabled={isDispatchingOtp}
+                        onClick={() => {
+                          startDispatchOtpTransition(async () => {
+                            const res = await dispatchMemberPayoutOtp({
+                              groupId,
+                              targetUserId: req.user_id,
+                            });
+                            if (res?.error) {
+                              toast({
+                                variant: 'destructive',
+                                title: 'Could not issue code',
+                                description: res.error,
+                              });
+                              return;
+                            }
+                            if (res?.whatsappUrl) {
+                              window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
+                            }
+                            toast({
+                              title: 'One-Time Code Generated',
+                              description: `WhatsApp message prepared for ${res?.memberName || 'member'} (expires in 10 minutes).`,
+                            });
+                            router.refresh();
+                          });
+                        }}
+                      >
+                        {isDispatchingOtp ? (
+                          <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                        ) : (
+                          <MessageCircle className="h-3.5 w-3.5 mr-1" />
+                        )}
+                        Send 6-Digit OTP via WhatsApp
+                      </Button>
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          )}
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Lock className="h-4 w-4 text-primary" />
+                Payout Account Visibility Log
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Accountability trail of when an active recipient&apos;s bank details were accessed and when visibility was revoked upon payout.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-xs">
+              <div className="rounded-md border bg-muted/20 p-2.5 space-y-1 text-[11px] text-muted-foreground">
+                <p>
+                  <strong className="text-foreground">Owner:</strong> Own bank details anytime ·{' '}
+                  <strong className="text-foreground">Admin &amp; Members:</strong> Active round recipient only (controlled by round payout status).
+                </p>
+              </div>
+              {payoutAccountAccessLogs.length === 0 ? (
+                <p className="text-muted-foreground">
+                  No payout bank details have been unlocked yet in this cycle.
+                </p>
+              ) : (
+                <ul className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {payoutAccountAccessLogs.map((log) => {
+                    const owner = memberMap.get(log.account_owner_user_id);
+                    const accessor = memberMap.get(log.accessed_by_user_id);
+                    const ownerName =
+                      owner?.id === currentUserId
+                        ? 'Your'
+                        : `${owner?.display_name || 'Member'}'s`;
+                    const accessorLabel =
+                      accessor?.id === currentUserId
+                        ? 'You'
+                        : `${accessor?.display_name || 'Member'}${log.accessor_role === 'admin' ? ' (Admin)' : ''}`;
+                    return (
+                      <li key={log.id} className="rounded border bg-background p-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant="outline" className="font-mono text-[10px]">
+                            Round #{log.round_number}
+                          </Badge>
+                          <Badge
+                            variant={log.revoked_at ? 'secondary' : 'outline'}
+                            className={!log.revoked_at ? 'text-primary border-primary/30 text-[10px]' : 'text-[10px]'}
+                          >
+                            {log.revoked_at ? 'Revoked (Paid)' : 'Active Round'}
+                          </Badge>
+                        </div>
+                        <p className="text-foreground leading-snug">
+                          {ownerName} payout details were accessed by{' '}
+                          <strong>{accessorLabel}</strong> on{' '}
+                          {new Date(log.accessed_at).toLocaleString()}.
+                        </p>
+                        {log.revoked_at && (
+                          <p className="text-[11px] text-muted-foreground">
+                            Visibility revoked on {new Date(log.revoked_at).toLocaleString()}.
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
         </div>
       </div>
+            </TabsContent>
+
+            <TabsContent value="payouts" className="space-y-6 mt-0">
+              {activeTurnRound && (
+                <Card className="border-primary/25">
+                  <CardHeader>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <CardTitle className="flex items-center gap-2 text-lg">
+                          <Landmark className="h-5 w-5 text-primary" />
+                          Payout Management · {frequencyNoun} {activeTurnRound.round_number}
+                        </CardTitle>
+                        <CardDescription className="text-xs">
+                          Active recipient payout verification, privacy-guarded bank details, and disbursement controls.
+                        </CardDescription>
+                      </div>
+                      <Badge
+                        variant={
+                          activeTurnRound.payout_status === 'paid_out'
+                            ? 'outline'
+                            : activeTurnOutstanding <= 0.01
+                            ? 'default'
+                            : 'secondary'
+                        }
+                      >
+                        {activeTurnRound.payout_status === 'paid_out'
+                          ? 'Paid Out'
+                          : activeTurnOutstanding <= 0.01
+                          ? 'Ready for Payout'
+                          : 'Awaiting Full Funding'}
+                      </Badge>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
+                      <div>
+                        <p className="text-xs text-muted-foreground">Current Recipient</p>
+                        <p className="font-semibold">
+                          {activeTurnRecipient?.id === currentUserId
+                            ? 'You'
+                            : activeTurnRecipient?.display_name || 'Member'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">Expected Payout</p>
+                        <p className="font-semibold">₦{activeTurnExpected.toLocaleString()}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">Amount Collected</p>
+                        <p className="font-semibold text-primary">
+                          ₦{activeTurnCollected.toLocaleString()}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">Payout Verification</p>
+                        <p className="font-semibold">
+                          {activeTurnPendingClaimsCount > 0
+                            ? `${activeTurnPendingClaimsCount} Pending Review`
+                            : activeTurnOutstanding <= 0.01
+                            ? 'All Payments Verified'
+                            : `₦${activeTurnOutstanding.toLocaleString()} Unverified`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="rounded-md border bg-muted/20 p-3 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground flex items-center gap-1.5">
+                          <Lock className="h-3.5 w-3.5 text-primary" />
+                          Recipient Bank Details (When Authorized)
+                        </span>
+                        {cycle.status === 'active' &&
+                          activeTurnRound.payout_status !== 'paid_out' &&
+                          registeredPayoutSet.has(activeTurnRound.recipient_user_id) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2.5 text-xs"
+                              disabled={isRevealingPayout}
+                              onClick={() => handleRevealRoundAccount(activeTurnRound.id)}
+                            >
+                              {isRevealingPayout ? (
+                                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5 mr-1" />
+                              )}
+                              Reveal Active Recipient Bank Details
+                            </Button>
+                          )}
+                      </div>
+                      {(() => {
+                        const revealedForActive =
+                          (revealedRoundAccount?.roundId === activeTurnRound.id
+                            ? revealedRoundAccount.account
+                            : null) ||
+                          (turnPayoutAccount &&
+                          turnPayoutAccount.user_id === activeTurnRound.recipient_user_id
+                            ? turnPayoutAccount
+                            : null);
+                        if (activeTurnRound.payout_status === 'paid_out') {
+                          return (
+                            <p className="text-muted-foreground">
+                              Round #{activeTurnRound.round_number} has been paid out. Recipient bank details are automatically hidden again.
+                            </p>
+                          );
+                        }
+                        if (revealedForActive) {
+                          return (
+                            <div className="grid grid-cols-2 gap-1 rounded border bg-background p-2.5">
+                              <span className="text-muted-foreground">Bank Name:</span>
+                              <span className="text-right font-medium">{revealedForActive.bank_name}</span>
+                              <span className="text-muted-foreground">Account Number:</span>
+                              <span className="text-right font-mono font-semibold">
+                                {revealedForActive.account_number}
+                              </span>
+                              <span className="text-muted-foreground">Account Name:</span>
+                              <span className="text-right font-medium">{revealedForActive.account_name}</span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <p className="text-muted-foreground">
+                            {registeredPayoutSet.has(activeTurnRound.recipient_user_id)
+                              ? 'Encrypted at rest. Authorized group members can click Reveal above during active payout processing (all access is logged).'
+                              : 'Recipient has not registered a payout account yet.'}
+                          </p>
+                        );
+                      })()}
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              <Card>
+                <CardHeader>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-base">My Saved Payout Accounts</CardTitle>
+                      <CardDescription className="text-xs">
+                        You can save multiple bank accounts, with one active payout account selected for this cycle. Switching or modifying accounts requires verification.
+                      </CardDescription>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <RegisterPayoutAccountDialog
+                        groupId={groupId}
+                        cycleId={cycle.id}
+                        existingAccount={myPayoutAccount}
+                        hasAnySavedAccounts={myPayoutAccounts.length > 0}
+                        registeredPhoneNumber={senderPhoneNumber}
+                        compact
+                      />
+                      {myPayoutAccounts.length > 0 && (
+                        <RegisterPayoutAccountDialog
+                          groupId={groupId}
+                          cycleId={cycle.id}
+                          existingAccount={myPayoutAccount}
+                          hasAnySavedAccounts
+                          addNew
+                          registeredPhoneNumber={senderPhoneNumber}
+                          compact
+                        />
+                      )}
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-2 text-xs">
+                  {myPayoutAccounts.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      No payout bank account saved yet. Register one so your collection turn can be verified securely.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {myPayoutAccounts.map((acc, idx) => (
+                        <li
+                          key={acc.id || `acct-${idx}`}
+                          className="rounded-md border p-2.5 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-sm">{acc.bank_name}</span>
+                              <span className="font-mono text-muted-foreground">
+                                ({maskAccountNumber(acc.account_number)})
+                              </span>
+                              {acc.is_active !== false && (
+                                <Badge variant="outline" className="text-primary border-primary/30 text-[10px]">
+                                  Active for Cycle
+                                </Badge>
+                              )}
+                              <Badge variant="secondary" className="text-[10px]">
+                                {acc.verification_status || 'Pending'}
+                              </Badge>
+                            </div>
+                            <p className="text-muted-foreground">Account Name: {acc.account_name}</p>
+                          </div>
+                          {acc.is_active === false && acc.id && (
+                            <SwitchActivePayoutDialog
+                              groupId={groupId}
+                              cycleId={cycle.id}
+                              account={acc}
+                              registeredPhoneNumber={senderPhoneNumber}
+                            />
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <History className="h-4 w-4" />
+                    Payout History
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Chronological payout status, collected totals, and verified disbursement references across all rounds.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto rounded-md border">
+                    <table className="w-full text-xs sm:text-sm">
+                      <thead className="bg-muted/50 text-xs uppercase text-muted-foreground border-b">
+                        <tr className="text-left">
+                          <th className="py-2 px-3">Round</th>
+                          <th className="py-2 px-3">Recipient</th>
+                          <th className="py-2 px-3">Expected Payout</th>
+                          <th className="py-2 px-3">Paid / Collected</th>
+                          <th className="py-2 px-3">Status</th>
+                          <th className="py-2 px-3">Reference / Proof</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {rounds.map((r) => {
+                          const rec = memberMap.get(r.recipient_user_id);
+                          const rCollected = contributions
+                            .filter((c) => c.round_id === r.id)
+                            .reduce((s, c) => s + Number(c.amount_paid || 0), 0);
+                          return (
+                            <tr key={r.id} className="hover:bg-muted/20">
+                              <td className="py-2 px-3 font-medium">
+                                {frequencyNoun} {r.round_number}
+                                <p className="text-[11px] text-muted-foreground">
+                                  {new Date(r.due_date).toLocaleDateString()}
+                                </p>
+                              </td>
+                              <td className="py-2 px-3">
+                                {rec?.id === currentUserId ? 'You' : rec?.display_name || 'Member'}
+                              </td>
+                              <td className="py-2 px-3">
+                                ₦{Number(r.expected_total).toLocaleString()}
+                              </td>
+                              <td className="py-2 px-3 font-semibold text-primary">
+                                ₦
+                                {(r.payout_status === 'paid_out'
+                                  ? Number(r.paid_out_amount || rCollected)
+                                  : rCollected
+                                ).toLocaleString()}
+                              </td>
+                              <td className="py-2 px-3">
+                                <Badge
+                                  variant={
+                                    r.payout_status === 'paid_out'
+                                      ? 'outline'
+                                      : r.payout_status === 'ready_for_payout'
+                                      ? 'default'
+                                      : 'secondary'
+                                  }
+                                >
+                                  {r.payout_status === 'paid_out'
+                                    ? 'Paid Out'
+                                    : r.payout_status === 'ready_for_payout'
+                                    ? 'Ready'
+                                    : 'Pending'}
+                                </Badge>
+                              </td>
+                              <td className="py-2 px-3 text-xs text-muted-foreground">
+                                {r.payout_reference || '—'}
+                                {r.paid_out_at && ` · ${new Date(r.paid_out_at).toLocaleDateString()}`}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {payoutAccessLogs.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Lock className="h-4 w-4 text-primary" />
+                      Payout Access Audit Log
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Normalized payout access events recorded in `payout_access_logs`.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <ul className="space-y-1.5 text-xs">
+                      {payoutAccessLogs.map((al) => {
+                        const accessor = memberMap.get(al.accessed_by);
+                        const relRound = roundById.get(al.round_id);
+                        return (
+                          <li key={al.id} className="rounded border p-2 flex flex-wrap justify-between gap-2">
+                            <span>
+                              <strong>
+                                {accessor?.id === currentUserId
+                                  ? 'You'
+                                  : accessor?.display_name || 'Member'}
+                              </strong>{' '}
+                              accessed payout account for {frequencyNoun} {relRound?.round_number ?? '—'} (
+                              {al.access_reason})
+                            </span>
+                            <span className="text-muted-foreground">
+                              {new Date(al.accessed_at).toLocaleString()}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </CardContent>
+                </Card>
+              )}
+            </TabsContent>
+
+            <TabsContent value="defaults" className="space-y-6 mt-0">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <Card>
+                  <CardContent className="pt-5">
+                    <p className="text-xs text-muted-foreground">Members Overdue</p>
+                    <p className="text-2xl font-bold text-destructive">{overdueMemberCount}</p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="pt-5">
+                    <p className="text-xs text-muted-foreground">Total Amounts Overdue</p>
+                    <p className="text-2xl font-bold text-destructive">
+                      ₦{totalOverdueAmount.toLocaleString()}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="pt-5">
+                    <p className="text-xs text-muted-foreground">Default Records</p>
+                    <p className="text-2xl font-bold">{defaults.length}</p>
+                    <p className="text-xs text-muted-foreground">{openDefaults.length} active</p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="pt-5">
+                    <p className="text-xs text-muted-foreground">Resolved Amount</p>
+                    <p className="text-2xl font-bold text-primary">
+                      ₦{totalResolvedAmount.toLocaleString()}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {defaultResolutions.length} resolution action(s)
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    Members with Outstanding &amp; Overdue Contributions
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    {isAdmin || cycle.history_visibility !== 'hidden'
+                      ? 'Active overdue obligations, flat late fees, and escalation controls.'
+                      : 'Summary view: individual personal details remain hidden per group privacy rules.'}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  {overdueWorkflowItems.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      No overdue contributions detected in this cycle right now.
+                    </p>
+                  ) : !isAdmin && cycle.history_visibility === 'hidden' ? (
+                    <p className="text-muted-foreground">
+                      {overdueWorkflowItems.length} overdue contribution(s) totalling ₦
+                      {totalOverdueAmount.toLocaleString()} are currently under Admin review.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {overdueWorkflowItems.map((item) => (
+                        <li
+                          key={item.contribution.id}
+                          className="rounded-md border p-3 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div>
+                            <p className="font-semibold text-sm">
+                              {item.member.id === currentUserId
+                                ? 'You'
+                                : item.member.display_name || 'Member'}{' '}
+                              · {frequencyNoun} {item.round.round_number}
+                            </p>
+                            <p className="text-muted-foreground">
+                              Overdue: <strong className="text-destructive">₦{item.derived.remaining.toLocaleString()}</strong>
+                              {item.derived.lateFee > 0 && ` (+ ₦${item.derived.lateFee.toLocaleString()} fee)`} ·{' '}
+                              {item.derived.daysPastDeadline} day(s) past deadline
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant="outline">{item.derived.defaultStage.badgeLabel}</Badge>
+                            {isAdmin && item.member.id !== currentUserId && (
+                              <>
+                                <GrantExtensionDialog
+                                  groupId={groupId}
+                                  contributionId={item.contribution.id}
+                                  memberName={item.member.display_name || 'Member'}
+                                  roundLabel={`${frequencyNoun} ${item.round.round_number}`}
+                                />
+                                <RecordDefaultDialog
+                                  groupId={groupId}
+                                  contributionId={item.contribution.id}
+                                  memberName={item.member.display_name || 'Member'}
+                                  roundLabel={`${frequencyNoun} ${item.round.round_number}`}
+                                  amountOwed={item.derived.remaining}
+                                  lateFeeAmount={lateFeeAmount}
+                                  graceDays={gracePeriodDays}
+                                  existingDefault={item.derived.defaultRecord}
+                                />
+                              </>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Scale className="h-4 w-4 text-primary" />
+                    Default History &amp; Resolution Progress
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Recorded contribution defaults and documented Recovery, Reserve, Replacement, or Extension outcomes.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4 text-xs">
+                  {defaults.length === 0 ? (
+                    <p className="text-muted-foreground">No defaults have been formally recorded in this cycle.</p>
+                  ) : (
+                    <ul className="space-y-2.5">
+                      {defaults.map((def) => {
+                        const defMember = memberMap.get(def.user_id);
+                        const defRound = roundById.get(def.round_id);
+                        const defResolutions = defaultResolutions.filter(
+                          (res) => res.default_id === def.id
+                        );
+                        const showName =
+                          isAdmin ||
+                          def.user_id === currentUserId ||
+                          cycle.history_visibility !== 'hidden';
+                        return (
+                          <li key={def.id} className="rounded-md border p-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="font-semibold text-sm">
+                                  {showName
+                                    ? defMember?.id === currentUserId
+                                      ? 'You'
+                                      : defMember?.display_name || 'Member'
+                                    : 'Group Member'}{' '}
+                                  · {defRound ? `${frequencyNoun} ${defRound.round_number}` : 'Round'}
+                                </p>
+                                <p className="text-muted-foreground">
+                                  Unpaid Amount: ₦{Number(def.amount_owed).toLocaleString()} · Recorded{' '}
+                                  {new Date(def.created_at).toLocaleDateString()}
+                                </p>
+                                {def.notes && (
+                                  <p className="text-muted-foreground mt-0.5">{def.notes}</p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Badge variant={def.status === 'resolved' ? 'outline' : 'destructive'}>
+                                  {def.status === 'resolved'
+                                    ? 'Resolved'
+                                    : def.status === 'recovery_in_progress' ||
+                                      def.status === 'dispute_resolution'
+                                    ? 'Under Review'
+                                    : 'Open'}
+                                </Badge>
+                                {isAdmin && (
+                                  <RecordDefaultResolutionDialog
+                                    groupId={groupId}
+                                    defaultRecord={def}
+                                    memberName={defMember?.display_name || 'Member'}
+                                  />
+                                )}
+                              </div>
+                            </div>
+                            {defResolutions.length > 0 && (
+                              <div className="rounded bg-muted/30 p-2 space-y-1">
+                                <p className="font-semibold text-[11px] uppercase text-muted-foreground">
+                                  Resolution Actions ({defResolutions.length})
+                                </p>
+                                {defResolutions.map((res) => {
+                                  const approver = res.approved_by
+                                    ? memberMap.get(res.approved_by)
+                                    : null;
+                                  return (
+                                    <p key={res.id} className="text-[11px]">
+                                      <strong>{res.resolution_type}</strong> · ₦
+                                      {Number(res.amount_resolved).toLocaleString()} on{' '}
+                                      {new Date(res.resolution_date).toLocaleDateString()}
+                                      {approver ? ` (Approved by ${approver.display_name || 'Admin'})` : ''}
+                                      {res.notes ? ` — ${res.notes}` : ''}
+                                    </p>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-base flex items-center gap-2">
+                        <UserCog className="h-4 w-4 text-primary" />
+                        Replacement Requests &amp; Situation A/B Rules
+                      </CardTitle>
+                      <CardDescription className="text-xs">
+                        Pre-collection members can be replaced with settlement agreement; post-collection obligations remain permanently preserved.
+                      </CardDescription>
+                    </div>
+                    {isAdmin && cycle.status === 'active' && (
+                      <ReplaceMemberDialog
+                        groupId={groupId}
+                        slots={slots}
+                        members={members}
+                        memberMap={memberMap}
+                        remainingByUser={remainingByUser}
+                        contributedByUser={contributedByUser}
+                      />
+                    )}
+                  </div>
+                </CardHeader>
+                <CardContent className="text-xs space-y-2">
+                  {replacementAuditEvents.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      No member replacement events recorded in this cycle.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {replacementAuditEvents.map((ev) => (
+                        <li key={ev.id} className="rounded border p-2.5">
+                          <p className="font-medium">
+                            {new Date(ev.created_at).toLocaleString()}
+                          </p>
+                          <p className="text-muted-foreground">{ev.reason}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
+        );
+      })()}
     </div>
   );
 }
