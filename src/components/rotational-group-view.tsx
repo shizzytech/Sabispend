@@ -2499,7 +2499,7 @@ export function RotationalGroupView({
                                       Remind {memberLabel}
                                     </Button>
                                   </DialogTrigger>
-                                  <DialogContent>
+                                  <DialogContent className="max-h-[90vh] overflow-y-auto">
                                     <DialogHeader>
                                       <DialogTitle>Send a Gentle Reminder</DialogTitle>
                                     </DialogHeader>
@@ -2513,6 +2513,9 @@ export function RotationalGroupView({
                                         ],
                                       }}
                                       groupName={groupName}
+                                      remainingAmount={remaining}
+                                      amountPaid={paidAmount}
+                                      totalShareAmount={Number(contrib.amount_due)}
                                     />
                                   </DialogContent>
                                 </Dialog>

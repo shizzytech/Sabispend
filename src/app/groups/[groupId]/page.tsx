@@ -764,7 +764,7 @@ export default async function GroupPage({
                                                       Remind {memberLabel}
                                                     </Button>
                                                   </DialogTrigger>
-                                                  <DialogContent>
+                                                  <DialogContent className="max-h-[90vh] overflow-y-auto">
                                                     <DialogHeader>
                                                       <DialogTitle>Send a Gentle Reminder</DialogTitle>
                                                     </DialogHeader>
@@ -772,6 +772,9 @@ export default async function GroupPage({
                                                       recipient={member}
                                                       expense={expense}
                                                       groupName={groupData.name}
+                                                      remainingAmount={remainingAmount}
+                                                      amountPaid={paidAmount}
+                                                      totalShareAmount={Number(split.amount)}
                                                     />
                                                   </DialogContent>
                                                 </Dialog>
@@ -850,7 +853,7 @@ export default async function GroupPage({
                                                     Remind {memberLabel}
                                                   </Button>
                                                 </DialogTrigger>
-                                                <DialogContent>
+                                                <DialogContent className="max-h-[90vh] overflow-y-auto">
                                                   <DialogHeader>
                                                     <DialogTitle>Send a Gentle Reminder</DialogTitle>
                                                   </DialogHeader>
@@ -858,6 +861,9 @@ export default async function GroupPage({
                                                     recipient={member}
                                                     expense={expense}
                                                     groupName={groupData.name}
+                                                    remainingAmount={remainingAmount}
+                                                    amountPaid={paidAmount}
+                                                    totalShareAmount={Number(split.amount)}
                                                   />
                                                 </DialogContent>
                                               </Dialog>
