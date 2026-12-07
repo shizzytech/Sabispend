@@ -12,6 +12,15 @@ import { Separator } from "@/components/ui/separator";
 import GentleReminderForm from "@/components/gentle-reminder-form";
 import { RecordMemberPaymentDialog } from "@/components/record-member-payment-dialog";
 import { RecordProviderPaymentDialog } from "@/components/record-provider-payment-dialog";
+import {
+  RotationalGroupView,
+  type RotationalContribution,
+  type RotationalCycle,
+  type RotationalOrderChange,
+  type RotationalPaymentClaim,
+  type RotationalRound,
+  type RotationalSlot,
+} from "@/components/rotational-group-view";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { requireUser } from "@/lib/auth/require-user";
 import { isGroupAdmin } from "@/lib/auth/group-admin";
@@ -106,7 +115,7 @@ export default async function GroupPage({
 
   const { data: groupData, error: groupError } = await supabase
     .from("groups")
-    .select("id, name, icon_url, owner_id")
+    .select("id, name, icon_url, owner_id, group_kind")
     .eq("id", params.groupId)
     .single();
 
@@ -121,6 +130,64 @@ export default async function GroupPage({
 
   const members: User[] = (membersData?.map((m) => m.users as unknown as User).filter(Boolean)) ?? [];
   const userMap = new Map(members.map((p) => [p.id, p]));
+
+  const { data: rotationalCycleData } = await supabase
+    .from("rotational_cycles")
+    .select(
+      "id, group_id, description, contribution_amount, frequency, custom_interval_days, start_date, target_members, deadline_day, payout_day, payout_offset_days, require_full_collection, current_round, total_rounds, status"
+    )
+    .eq("group_id", params.groupId)
+    .maybeSingle();
+
+  const rotationalCycle = rotationalCycleData as RotationalCycle | null;
+  const isRotational = groupData.group_kind === "rotational" || Boolean(rotationalCycle);
+
+  let rotationalSlots: RotationalSlot[] = [];
+  let rotationalRounds: RotationalRound[] = [];
+  let rotationalContributions: RotationalContribution[] = [];
+  let rotationalPaymentClaims: RotationalPaymentClaim[] = [];
+  let rotationalOrderHistory: RotationalOrderChange[] = [];
+
+  if (isRotational && rotationalCycle) {
+    const [
+      { data: slotsData },
+      { data: roundsData },
+      { data: contribsData },
+      { data: claimsData },
+      { data: historyData },
+    ] = await Promise.all([
+      supabase
+        .from("rotational_slots")
+        .select("id, user_id, slot_order, has_collected, collected_at, confirmed, confirmed_at")
+        .eq("cycle_id", rotationalCycle.id)
+        .order("slot_order", { ascending: true }),
+      supabase
+        .from("rotational_rounds")
+        .select("id, round_number, recipient_user_id, contribution_deadline, due_date, expected_total, payout_status, paid_out_amount, paid_out_at, payout_reference, payout_proof_url")
+        .eq("cycle_id", rotationalCycle.id)
+        .order("round_number", { ascending: true }),
+      supabase
+        .from("rotational_contributions")
+        .select("id, round_id, user_id, amount_due, amount_paid, status, paid_at, payment_method, reference")
+        .eq("cycle_id", rotationalCycle.id),
+      supabase
+        .from("rotational_payment_claims")
+        .select("id, contribution_id, round_id, user_id, amount, payment_method, payment_date, reference, status, rejection_reason, created_at")
+        .eq("cycle_id", rotationalCycle.id)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("rotational_order_history")
+        .select("id, changed_by, reason, created_at")
+        .eq("cycle_id", rotationalCycle.id)
+        .order("created_at", { ascending: false }),
+    ]);
+
+    rotationalSlots = (slotsData as RotationalSlot[] | null) || [];
+    rotationalRounds = (roundsData as RotationalRound[] | null) || [];
+    rotationalContributions = (contribsData as RotationalContribution[] | null) || [];
+    rotationalPaymentClaims = (claimsData as RotationalPaymentClaim[] | null) || [];
+    rotationalOrderHistory = (historyData as RotationalOrderChange[] | null) || [];
+  }
 
   const [{ data: expensesData }, { data: paymentsData }, { data: disbursementsData }] =
     await Promise.all([
@@ -248,7 +315,12 @@ export default async function GroupPage({
               className="rounded-xl object-cover aspect-square"
             />
             <div>
-              <h1 className="font-headline text-4xl">{groupData.name}</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-headline text-4xl">{groupData.name}</h1>
+                {isRotational && (
+                  <Badge variant="outline">Rotational Ajo</Badge>
+                )}
+              </div>
               <p className="text-muted-foreground">{members.length} members</p>
             </div>
             <div className="ml-auto flex gap-2">
@@ -260,15 +332,32 @@ export default async function GroupPage({
                   </Link>
                 </Button>
               )}
-              <Button asChild>
-                <Link href={`/groups/${groupData.id}/add-expense`}>
-                  <PlusCircle className="mr-2 h-4 w-4" />
-                  Add Expense
-                </Link>
-              </Button>
+              {!isRotational && (
+                <Button asChild>
+                  <Link href={`/groups/${groupData.id}/add-expense`}>
+                    <PlusCircle className="mr-2 h-4 w-4" />
+                    Add Expense
+                  </Link>
+                </Button>
+              )}
             </div>
           </div>
 
+          {isRotational && rotationalCycle ? (
+            <RotationalGroupView
+              groupId={groupData.id}
+              groupName={groupData.name}
+              currentUserId={currentUser.id}
+              isAdmin={isOwner}
+              members={members}
+              cycle={rotationalCycle}
+              slots={rotationalSlots}
+              rounds={rotationalRounds}
+              contributions={rotationalContributions}
+              paymentClaims={rotationalPaymentClaims}
+              orderHistory={rotationalOrderHistory}
+            />
+          ) : (
           <div className="grid gap-8 lg:grid-cols-3">
             <div className="lg:col-span-2 space-y-6">
               <Card>
@@ -905,6 +994,7 @@ export default async function GroupPage({
               </Card>
             </div>
           </div>
+          )}
         </div>
       </main>
     </div>

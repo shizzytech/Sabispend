@@ -9,6 +9,7 @@ import { cookies } from 'next/headers';
 import { getCurrentUser, requireAuthUser } from '@/lib/auth/require-user';
 import { isGroupAdmin } from '@/lib/auth/group-admin';
 import { getSplitPaidAmount, getSplitRemainingAmount, normalizeFundingType } from '@/lib/expenses/calculations';
+import { computeRoundDates, type RotationalFrequency } from '@/lib/rotational/schedule';
 import { createServerClient } from '@supabase/ssr';
 
 const MAX_GROUP_MEMBERS = 100;
@@ -21,8 +22,20 @@ export async function logout() {
 
 interface CreateGroupValues {
     name: string;
+    description?: string;
     iconUrl?: string | null;
     type: 'friends' | 'house' | 'church' | 'event' | 'custom';
+    customCategory?: string;
+    groupKind?: 'shared_expense' | 'rotational';
+    contributionAmount?: number;
+    frequency?: RotationalFrequency;
+    customIntervalDays?: number;
+    startDate?: string;
+    targetMembers?: number;
+    deadlineDay?: number;
+    payoutDay?: number;
+    payoutOffsetDays?: number;
+    requireFullCollection?: boolean;
 }
 
 export async function createGroup(values: CreateGroupValues) {
@@ -40,6 +53,11 @@ export async function createGroup(values: CreateGroupValues) {
         return { error: "Could not find your user profile. Please visit the dashboard first to create one." };
     }
 
+    const groupKind = values.groupKind || 'shared_expense';
+    if (groupKind === 'rotational' && (!values.contributionAmount || values.contributionAmount <= 0)) {
+        return { error: 'Please specify a valid contribution amount for this rotational group.' };
+    }
+
     // 2. Create the group
     const { data: newGroup, error: groupError } = await supabase
         .from('groups')
@@ -47,6 +65,7 @@ export async function createGroup(values: CreateGroupValues) {
             name: values.name,
             icon_url: values.iconUrl,
             owner_id: user.id, // Use canonical user ID
+            group_kind: groupKind,
         })
         .select('id')
         .single();
@@ -77,7 +96,6 @@ export async function createGroup(values: CreateGroupValues) {
         return { error: 'Could not create the invite link for the new group.' };
     }
 
-
     // 4. Add creator as the first member
     const { error: memberError } = await supabase.from('group_members').insert({
         group_id: newGroup.id,
@@ -90,6 +108,37 @@ export async function createGroup(values: CreateGroupValues) {
         await supabase.from('invites').delete().eq('group_id', newGroup.id);
         await supabase.from('groups').delete().eq('id', newGroup.id);
         return { error: 'Could not add you as a member to the new group.' };
+    }
+
+    // 5. If rotational group, create the draft rotational cycle configuration
+    if (groupKind === 'rotational') {
+        const targetMembers = Math.max(2, Number(values.targetMembers || 2));
+        const freq = values.frequency || 'monthly';
+        const { error: cycleError } = await supabase.from('rotational_cycles').insert({
+            group_id: newGroup.id,
+            description: values.description?.trim() || null,
+            contribution_amount: values.contributionAmount,
+            frequency: freq,
+            custom_interval_days: freq === 'custom' ? (values.customIntervalDays || 7) : null,
+            start_date: values.startDate || new Date().toISOString().split('T')[0],
+            target_members: targetMembers,
+            total_rounds: targetMembers,
+            deadline_day: (freq === 'monthly' || freq === 'quarterly') ? (values.deadlineDay || null) : null,
+            payout_day: (freq === 'monthly' || freq === 'quarterly') ? (values.payoutDay || null) : null,
+            payout_offset_days: values.payoutOffsetDays ?? 2,
+            require_full_collection: values.requireFullCollection ?? true,
+            status: 'draft',
+            current_round: 1,
+            created_by: user.id,
+        });
+
+        if (cycleError) {
+            console.error('Error creating rotational cycle:', cycleError);
+            await supabase.from('group_members').delete().eq('group_id', newGroup.id);
+            await supabase.from('invites').delete().eq('group_id', newGroup.id);
+            await supabase.from('groups').delete().eq('id', newGroup.id);
+            return { error: 'Could not configure rotational cycle. Ensure rotational tables exist.' };
+        }
     }
 
     revalidatePath('/dashboard');
@@ -842,6 +891,1199 @@ export async function recordProviderPayment(values: RecordProviderPaymentValues)
     revalidatePath(`/groups/${values.groupId}`);
     revalidatePath('/dashboard');
     revalidatePath('/history');
+    return { success: true };
+}
+
+export async function saveRotationalOrder(groupId: string, orderedUserIds: string[]) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can arrange the collection order.' };
+    }
+
+    const [{ data: cycle }, { data: membersData }] = await Promise.all([
+        supabase
+            .from('rotational_cycles')
+            .select('id, status')
+            .eq('group_id', groupId)
+            .single(),
+        supabase
+            .from('group_members')
+            .select('user_id')
+            .eq('group_id', groupId),
+    ]);
+
+    if (!cycle) {
+        return { error: 'Rotational cycle configuration not found.' };
+    }
+    if (cycle.status !== 'draft') {
+        return { error: 'Order cannot be silently changed after the cycle has started.' };
+    }
+
+    const memberIdSet = new Set((membersData || []).map((m) => m.user_id));
+    const uniqueOrder = Array.from(new Set(orderedUserIds)).filter((id) => memberIdSet.has(id));
+    if (uniqueOrder.length !== memberIdSet.size || uniqueOrder.length === 0) {
+        return { error: 'Every joined member must have a unique position.' };
+    }
+
+    await supabase.from('rotational_slots').delete().eq('cycle_id', cycle.id);
+
+    const slotsToInsert = uniqueOrder.map((userId, index) => ({
+        cycle_id: cycle.id,
+        group_id: groupId,
+        user_id: userId,
+        slot_order: index + 1,
+        has_collected: false,
+        confirmed: false,
+        confirmed_at: null,
+    }));
+
+    const { error: slotsError } = await supabase.from('rotational_slots').insert(slotsToInsert);
+    if (slotsError) {
+        console.error('Error saving rotational slots:', slotsError);
+        return { error: 'Could not save the collection order.' };
+    }
+
+    revalidatePath(`/groups/${groupId}`);
+    return { success: true };
+}
+
+export async function confirmRotationalSlot(
+    groupId: string,
+    acceptedPostPayoutObligation = true
+) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join the group first.' };
+    }
+
+    if (!acceptedPostPayoutObligation) {
+        return {
+            error: 'Please accept the contribution obligation agreement (including continuing contributions after payout) before confirming.',
+        };
+    }
+
+    const { data: cycle } = await supabase
+        .from('rotational_cycles')
+        .select('id, status')
+        .eq('group_id', groupId)
+        .single();
+
+    if (!cycle) {
+        return { error: 'Rotational cycle not found.' };
+    }
+
+    const { data: slot } = await supabase
+        .from('rotational_slots')
+        .select('id, confirmed')
+        .eq('cycle_id', cycle.id)
+        .eq('user_id', currentUser.id)
+        .maybeSingle();
+
+    if (!slot) {
+        return { error: 'The admin must save the collection order before you can confirm your position.' };
+    }
+
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update({
+            confirmed: true,
+            confirmed_at: new Date().toISOString(),
+        })
+        .eq('id', slot.id);
+
+    if (error) {
+        console.error('Error confirming rotational slot:', error);
+        return { error: 'Could not confirm your position.' };
+    }
+
+    revalidatePath(`/groups/${groupId}`);
+    return { success: true };
+}
+
+export async function startRotationalCycle(groupId: string) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can start the contribution cycle.' };
+    }
+
+    const [{ data: cycle }, { data: membersData }, { data: slotsData }] = await Promise.all([
+        supabase
+            .from('rotational_cycles')
+            .select('id, contribution_amount, frequency, custom_interval_days, start_date, target_members, deadline_day, payout_day, payout_offset_days, status')
+            .eq('group_id', groupId)
+            .single(),
+        supabase
+            .from('group_members')
+            .select('user_id')
+            .eq('group_id', groupId),
+        supabase
+            .from('rotational_slots')
+            .select('id, user_id, slot_order, confirmed')
+            .eq('group_id', groupId)
+            .order('slot_order', { ascending: true }),
+    ]);
+
+    if (!cycle) {
+        return { error: 'Rotational cycle configuration not found.' };
+    }
+    if (cycle.status !== 'draft') {
+        return { error: 'This contribution cycle has already started.' };
+    }
+
+    const requiredMembers = Math.max(2, Number(cycle.target_members || 2));
+    const memberCount = (membersData || []).length;
+    if (memberCount < requiredMembers) {
+        return {
+            error: `Waiting for all ${requiredMembers} members to join (${memberCount} of ${requiredMembers} joined so far).`,
+        };
+    }
+
+    const slots = slotsData || [];
+    if (slots.length !== memberCount) {
+        return { error: 'Save the collection order for all joined members first.' };
+    }
+
+    const unconfirmedCount = slots.filter((s) => !s.confirmed).length;
+    if (unconfirmedCount > 0) {
+        return {
+            error: `${unconfirmedCount} member(s) have not confirmed their position and agreement yet.`,
+        };
+    }
+
+    const orderedUserIds = slots.map((s) => s.user_id);
+    const totalRounds = orderedUserIds.length;
+    const contributionAmount = Number(cycle.contribution_amount);
+    const expectedTotal = contributionAmount * totalRounds;
+    const frequency = cycle.frequency as RotationalFrequency;
+
+    // Generate all N rounds with separate contribution_deadline & payout_date (due_date)
+    const roundsToInsert = orderedUserIds.map((recipientUserId, index) => {
+        const roundNumber = index + 1;
+        const { contributionDeadline, payoutDate } = computeRoundDates({
+            startDateISO: cycle.start_date,
+            roundNumber,
+            frequency,
+            customIntervalDays: cycle.custom_interval_days,
+            deadlineDay: cycle.deadline_day,
+            payoutDay: cycle.payout_day,
+            payoutOffsetDays: cycle.payout_offset_days,
+        });
+        return {
+            cycle_id: cycle.id,
+            group_id: groupId,
+            round_number: roundNumber,
+            recipient_user_id: recipientUserId,
+            contribution_deadline: contributionDeadline,
+            due_date: payoutDate,
+            expected_total: expectedTotal,
+            payout_status: 'collecting',
+        };
+    });
+
+    const { data: createdRounds, error: roundsError } = await supabase
+        .from('rotational_rounds')
+        .insert(roundsToInsert)
+        .select('id, round_number');
+
+    if (roundsError || !createdRounds) {
+        console.error('Error creating rotational rounds:', roundsError);
+        return { error: 'Could not generate contribution rounds.' };
+    }
+
+    // Generate every member's contribution obligation for every round (1..N)
+    const contributionsToInsert = createdRounds.flatMap((round) =>
+        orderedUserIds.map((memberId) => ({
+            round_id: round.id,
+            cycle_id: cycle.id,
+            group_id: groupId,
+            user_id: memberId,
+            amount_due: contributionAmount,
+            amount_paid: 0,
+            status: 'pending',
+        }))
+    );
+
+    const { error: contribError } = await supabase
+        .from('rotational_contributions')
+        .insert(contributionsToInsert);
+
+    if (contribError) {
+        console.error('Error generating rotational contributions:', contribError);
+        await supabase.from('rotational_rounds').delete().eq('cycle_id', cycle.id);
+        return { error: 'Could not generate round contributions.' };
+    }
+
+    await supabase
+        .from('rotational_cycles')
+        .update({
+            status: 'active',
+            current_round: 1,
+            total_rounds: totalRounds,
+        })
+        .eq('id', cycle.id);
+
+    revalidatePath(`/groups/${groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+export async function changeActiveRotationalOrder(values: {
+    groupId: string;
+    orderedUserIds: string[];
+    reason: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only an authorized group admin can change an active collection order.' };
+    }
+
+    if (!values.reason || values.reason.trim().length < 5) {
+        return { error: 'Please provide a clear reason for changing the collection order.' };
+    }
+
+    const [{ data: cycle }, { data: slotsData }, { data: roundsData }] = await Promise.all([
+        supabase
+            .from('rotational_cycles')
+            .select('id, status')
+            .eq('group_id', values.groupId)
+            .single(),
+        supabase
+            .from('rotational_slots')
+            .select('id, user_id, slot_order, has_collected')
+            .eq('group_id', values.groupId)
+            .order('slot_order', { ascending: true }),
+        supabase
+            .from('rotational_rounds')
+            .select('id, round_number, recipient_user_id, payout_status')
+            .eq('group_id', values.groupId)
+            .order('round_number', { ascending: true }),
+    ]);
+
+    if (!cycle || cycle.status !== 'active') {
+        return { error: 'Active rotational cycle not found.' };
+    }
+
+    const currentSlots = slotsData || [];
+    const currentRounds = roundsData || [];
+    if (values.orderedUserIds.length !== currentSlots.length) {
+        return { error: 'Order must include all cycle members.' };
+    }
+
+    // Do not allow moving members who have already collected their turn
+    for (let i = 0; i < currentSlots.length; i++) {
+        const oldSlot = currentSlots[i];
+        if (oldSlot.has_collected && values.orderedUserIds[i] !== oldSlot.user_id) {
+            return { error: `Round ${oldSlot.slot_order} has already been collected and cannot be reassigned.` };
+        }
+    }
+
+    const previousOrder = currentSlots.map((s) => ({ slot_order: s.slot_order, user_id: s.user_id }));
+    const newOrder = values.orderedUserIds.map((userId, index) => ({
+        slot_order: index + 1,
+        user_id: userId,
+    }));
+
+    // Update slot orders & future unpaid rounds
+    for (let i = 0; i < values.orderedUserIds.length; i++) {
+        const userId = values.orderedUserIds[i];
+        const slotOrder = i + 1;
+        await supabase
+            .from('rotational_slots')
+            .update({ slot_order: slotOrder })
+            .eq('cycle_id', cycle.id)
+            .eq('user_id', userId);
+
+        const targetRound = currentRounds.find((r) => r.round_number === slotOrder);
+        if (targetRound && targetRound.payout_status !== 'paid_out') {
+            await supabase
+                .from('rotational_rounds')
+                .update({ recipient_user_id: userId })
+                .eq('id', targetRound.id);
+        }
+    }
+
+    await supabase.from('rotational_order_history').insert({
+        cycle_id: cycle.id,
+        group_id: values.groupId,
+        changed_by: currentUser.id,
+        reason: values.reason.trim(),
+        previous_order: previousOrder,
+        new_order: newOrder,
+    });
+
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true };
+}
+
+export async function submitRotationalPaymentClaim(values: {
+    contributionId: string;
+    groupId: string;
+    amount: number;
+    paymentMethod?: string;
+    paymentDate?: string;
+    reference?: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join the group first.' };
+    }
+
+    if (!values.amount || values.amount <= 0) {
+        return { error: 'Amount must be greater than 0.' };
+    }
+
+    const { data: contrib } = await supabase
+        .from('rotational_contributions')
+        .select('id, round_id, cycle_id, group_id, user_id, amount_due, amount_paid, status')
+        .eq('id', values.contributionId)
+        .single();
+
+    if (!contrib || contrib.group_id !== values.groupId) {
+        return { error: 'Contribution record not found.' };
+    }
+
+    if (contrib.user_id !== currentUser.id) {
+        return { error: 'You can only submit payment confirmations for your own contribution.' };
+    }
+
+    const remaining = Math.max(0, Number(contrib.amount_due) - Number(contrib.amount_paid || 0));
+    if (remaining <= 0) {
+        return { error: 'Your contribution for this round is already fully confirmed.' };
+    }
+
+    if (values.amount > remaining + 0.01) {
+        return { error: `Claimed amount exceeds your remaining balance (₦${remaining.toLocaleString()}).` };
+    }
+
+    const { error: claimError } = await supabase.from('rotational_payment_claims').insert({
+        contribution_id: contrib.id,
+        round_id: contrib.round_id,
+        cycle_id: contrib.cycle_id,
+        group_id: values.groupId,
+        user_id: currentUser.id,
+        amount: values.amount,
+        payment_method: values.paymentMethod || 'bank_transfer',
+        payment_date: values.paymentDate || new Date().toISOString().split('T')[0],
+        reference: values.reference?.trim() || null,
+        status: 'verification_pending',
+    });
+
+    if (claimError) {
+        console.error('Error submitting payment claim:', claimError);
+        return { error: 'Could not submit payment confirmation. Ensure rotational_payment_claims exists.' };
+    }
+
+    // Move status to verification_pending without incrementing verified amount_paid
+    await supabase
+        .from('rotational_contributions')
+        .update({ status: 'verification_pending' })
+        .eq('id', contrib.id);
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+async function syncContributionFromTransactions(
+    supabase: ReturnType<typeof createClient>,
+    contrib: { id: string; round_id: string; amount_due: number; amount_paid: number },
+    recordedByUserId: string,
+    latestMethod: string | null,
+    latestRef: string | null,
+    nowISO: string
+) {
+    const [{ data: confirmedClaims, error: confirmedError }, { count: remainingPendingCount }] =
+        await Promise.all([
+            supabase
+                .from('rotational_payment_claims')
+                .select('amount')
+                .eq('contribution_id', contrib.id)
+                .eq('status', 'confirmed'),
+            supabase
+                .from('rotational_payment_claims')
+                .select('*', { count: 'exact', head: true })
+                .eq('contribution_id', contrib.id)
+                .eq('status', 'verification_pending'),
+        ]);
+
+    const amountDue = Number(contrib.amount_due || 0);
+    const derivedPaid =
+        !confirmedError && confirmedClaims
+            ? Math.min(
+                  amountDue,
+                  Math.round(
+                      confirmedClaims.reduce((sum, item) => sum + Number(item.amount || 0), 0) *
+                          100
+                  ) / 100
+              )
+            : Number(contrib.amount_paid || 0);
+
+    const isNowConfirmed = derivedPaid >= amountDue - 0.01;
+    const nextStatus = isNowConfirmed
+        ? 'confirmed'
+        : remainingPendingCount && remainingPendingCount > 0
+        ? 'verification_pending'
+        : derivedPaid > 0
+        ? 'partially_paid'
+        : 'pending';
+
+    await supabase
+        .from('rotational_contributions')
+        .update({
+            amount_paid: derivedPaid,
+            status: nextStatus,
+            paid_at: isNowConfirmed ? nowISO : null,
+            payment_method: latestMethod,
+            reference: latestRef,
+            recorded_by: recordedByUserId,
+        })
+        .eq('id', contrib.id);
+
+    if (isNowConfirmed) {
+        const { data: roundContribs } = await supabase
+            .from('rotational_contributions')
+            .select('status')
+            .eq('round_id', contrib.round_id);
+
+        if (
+            roundContribs &&
+            roundContribs.length > 0 &&
+            roundContribs.every((c) => c.status === 'confirmed' || c.status === 'paid')
+        ) {
+            await supabase
+                .from('rotational_rounds')
+                .update({ payout_status: 'ready_for_payout' })
+                .eq('id', contrib.round_id)
+                .eq('payout_status', 'collecting');
+        }
+    }
+
+    return { derivedPaid, nextStatus };
+}
+
+export async function reviewRotationalPaymentClaim(values: {
+    claimId: string;
+    groupId: string;
+    decision: 'confirm' | 'reject';
+    note?: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const { data: claim } = await supabase
+        .from('rotational_payment_claims')
+        .select('id, contribution_id, round_id, group_id, amount, payment_method, reference, status')
+        .eq('id', values.claimId)
+        .single();
+
+    if (!claim || claim.group_id !== values.groupId) {
+        return { error: 'Payment claim not found.' };
+    }
+
+    if (claim.status !== 'verification_pending') {
+        return { error: 'This payment claim has already been reviewed.' };
+    }
+
+    const [{ data: round }, isAdmin] = await Promise.all([
+        supabase
+            .from('rotational_rounds')
+            .select('id, recipient_user_id')
+            .eq('id', claim.round_id)
+            .single(),
+        isGroupAdmin(supabase, values.groupId, currentUser.id),
+    ]);
+
+    const isCollector = round?.recipient_user_id === currentUser.id;
+    if (!isAdmin && !isCollector) {
+        return { error: 'Only a group admin or the designated round collector can verify payments.' };
+    }
+
+    const nowISO = new Date().toISOString();
+
+    if (values.decision === 'reject') {
+        const { data: rejectedRow } = await supabase
+            .from('rotational_payment_claims')
+            .update({
+                status: 'rejected',
+                rejection_reason: values.note?.trim() || 'Could not verify payment',
+                verified_by: currentUser.id,
+                verified_at: nowISO,
+            })
+            .eq('id', claim.id)
+            .eq('status', 'verification_pending')
+            .select('id')
+            .maybeSingle();
+
+        if (!rejectedRow) {
+            return { error: 'This payment claim has already been reviewed.' };
+        }
+
+        const { data: contrib } = await supabase
+            .from('rotational_contributions')
+            .select('id, round_id, amount_due, amount_paid')
+            .eq('id', claim.contribution_id)
+            .single();
+
+        if (contrib) {
+            await syncContributionFromTransactions(
+                supabase,
+                contrib,
+                currentUser.id,
+                claim.payment_method,
+                claim.reference,
+                nowISO
+            );
+        }
+
+        revalidatePath(`/groups/${values.groupId}`);
+        revalidatePath('/dashboard');
+        return { success: true };
+    }
+
+    // Confirm decision — verify remaining balance and atomically claim status lock so payments are never double-counted
+    const [{ data: contrib }, { data: confirmedBefore }] = await Promise.all([
+        supabase
+            .from('rotational_contributions')
+            .select('id, round_id, amount_due, amount_paid')
+            .eq('id', claim.contribution_id)
+            .single(),
+        supabase
+            .from('rotational_payment_claims')
+            .select('amount')
+            .eq('contribution_id', claim.contribution_id)
+            .eq('status', 'confirmed'),
+    ]);
+
+    if (!contrib) {
+        return { error: 'Contribution record not found.' };
+    }
+
+    const alreadyConfirmedTotal = (confirmedBefore || []).reduce(
+        (sum, c) => sum + Number(c.amount || 0),
+        0
+    );
+    const remainingBefore = Math.max(0, Number(contrib.amount_due) - alreadyConfirmedTotal);
+    if (remainingBefore <= 0.01) {
+        return { error: 'This member has already completed their contribution for this round.' };
+    }
+    if (Number(claim.amount) > remainingBefore + 0.01) {
+        return {
+            error: `Claim amount (₦${Number(claim.amount).toLocaleString()}) exceeds remaining balance (₦${remainingBefore.toLocaleString()}).`,
+        };
+    }
+
+    const { data: lockedClaim } = await supabase
+        .from('rotational_payment_claims')
+        .update({
+            status: 'confirmed',
+            verified_by: currentUser.id,
+            verified_at: nowISO,
+        })
+        .eq('id', claim.id)
+        .eq('status', 'verification_pending')
+        .select('id')
+        .maybeSingle();
+
+    if (!lockedClaim) {
+        return { error: 'This payment claim has already been reviewed.' };
+    }
+
+    await syncContributionFromTransactions(
+        supabase,
+        contrib,
+        currentUser.id,
+        claim.payment_method,
+        claim.reference,
+        nowISO
+    );
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+export async function recordRotationalContribution(values: {
+    contributionId: string;
+    groupId: string;
+    amount: number;
+    paymentMethod?: string;
+    reference?: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    if (!values.amount || values.amount <= 0) {
+        return { error: 'Amount must be greater than 0.' };
+    }
+
+    const { data: contrib } = await supabase
+        .from('rotational_contributions')
+        .select('id, round_id, cycle_id, group_id, user_id, amount_due, amount_paid')
+        .eq('id', values.contributionId)
+        .single();
+
+    if (!contrib || contrib.group_id !== values.groupId) {
+        return { error: 'Contribution record not found.' };
+    }
+
+    const [{ data: round }, { data: confirmedBefore }, isAdmin] = await Promise.all([
+        supabase
+            .from('rotational_rounds')
+            .select('recipient_user_id, payout_status')
+            .eq('id', contrib.round_id)
+            .single(),
+        supabase
+            .from('rotational_payment_claims')
+            .select('amount')
+            .eq('contribution_id', contrib.id)
+            .eq('status', 'confirmed'),
+        isGroupAdmin(supabase, values.groupId, currentUser.id),
+    ]);
+
+    if (!isAdmin && round?.recipient_user_id !== currentUser.id) {
+        return { error: 'Only a group admin or the round collector can record verified contributions.' };
+    }
+
+    if (round?.payout_status === 'paid_out') {
+        return { error: 'This round has already been paid out and closed.' };
+    }
+
+    const ledgerPaid =
+        confirmedBefore && confirmedBefore.length > 0
+            ? confirmedBefore.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+            : Number(contrib.amount_paid || 0);
+    const remaining = Math.max(0, Number(contrib.amount_due) - ledgerPaid);
+    if (values.amount > remaining + 0.01) {
+        return { error: `Amount exceeds remaining balance (₦${remaining.toLocaleString()}).` };
+    }
+
+    const nowISO = new Date().toISOString();
+    const method = values.paymentMethod || 'bank_transfer';
+    const ref = values.reference?.trim() || null;
+
+    // Insert individual payment transaction first so totals always aggregate from immutable transactions
+    const { error: claimInsertError } = await supabase.from('rotational_payment_claims').insert({
+        contribution_id: contrib.id,
+        round_id: contrib.round_id,
+        cycle_id: contrib.cycle_id,
+        group_id: values.groupId,
+        user_id: contrib.user_id,
+        amount: values.amount,
+        payment_method: method,
+        payment_date: nowISO.split('T')[0],
+        reference: ref,
+        status: 'confirmed',
+        verified_by: currentUser.id,
+        verified_at: nowISO,
+    });
+
+    if (claimInsertError) {
+        const newPaid = Math.min(
+            Number(contrib.amount_due),
+            Math.round((ledgerPaid + values.amount) * 100) / 100
+        );
+        const isNowConfirmed = newPaid >= Number(contrib.amount_due) - 0.01;
+        const { error: updateError } = await supabase
+            .from('rotational_contributions')
+            .update({
+                amount_paid: newPaid,
+                status: isNowConfirmed ? 'confirmed' : 'partially_paid',
+                paid_at: isNowConfirmed ? nowISO : null,
+                payment_method: method,
+                reference: ref,
+                recorded_by: currentUser.id,
+            })
+            .eq('id', contrib.id);
+
+        if (updateError) {
+            console.error('Error recording rotational contribution:', updateError);
+            return { error: 'Could not update contribution.' };
+        }
+
+        if (isNowConfirmed) {
+            const { data: roundContribs } = await supabase
+                .from('rotational_contributions')
+                .select('status')
+                .eq('round_id', contrib.round_id);
+
+            if (
+                roundContribs &&
+                roundContribs.length > 0 &&
+                roundContribs.every((c) => c.status === 'confirmed' || c.status === 'paid')
+            ) {
+                await supabase
+                    .from('rotational_rounds')
+                    .update({ payout_status: 'ready_for_payout' })
+                    .eq('id', contrib.round_id)
+                    .eq('payout_status', 'collecting');
+            }
+        }
+    } else {
+        await syncContributionFromTransactions(
+            supabase,
+            contrib,
+            currentUser.id,
+            method,
+            ref,
+            nowISO
+        );
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+export async function payoutRotationalRound(values: {
+    roundId: string;
+    groupId: string;
+    amountPaid?: number;
+    paymentDate?: string;
+    reference?: string;
+    proofUrl?: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can mark a round payout.' };
+    }
+
+    const [{ data: round }, { data: roundContribs }] = await Promise.all([
+        supabase
+            .from('rotational_rounds')
+            .select('id, cycle_id, group_id, round_number, recipient_user_id, expected_total, payout_status')
+            .eq('id', values.roundId)
+            .single(),
+        supabase
+            .from('rotational_contributions')
+            .select('amount_paid')
+            .eq('round_id', values.roundId),
+    ]);
+
+    if (!round || round.group_id !== values.groupId) {
+        return { error: 'Round not found.' };
+    }
+
+    if (round.payout_status === 'paid_out') {
+        return { error: 'This round has already been paid out.' };
+    }
+
+    const { data: cycleConfig } = await supabase
+        .from('rotational_cycles')
+        .select('id, total_rounds, require_full_collection')
+        .eq('id', round.cycle_id)
+        .single();
+
+    const requireFullCollection = cycleConfig?.require_full_collection ?? true;
+    const totalCollected = (roundContribs || []).reduce((sum, c) => sum + Number(c.amount_paid || 0), 0);
+    if (requireFullCollection && totalCollected < Number(round.expected_total) - 0.01) {
+        return {
+            error: `All contributions must be collected before payout (₦${totalCollected.toLocaleString()} / ₦${Number(round.expected_total).toLocaleString()}).`,
+        };
+    }
+    if (!requireFullCollection && totalCollected <= 0.01) {
+        return { error: 'At least one confirmed contribution is required before recording a payout.' };
+    }
+
+    const amountPaid =
+        values.amountPaid !== undefined
+            ? Number(values.amountPaid)
+            : requireFullCollection
+            ? Number(round.expected_total)
+            : totalCollected;
+    if (!Number.isFinite(amountPaid) || amountPaid <= 0) {
+        return { error: 'Amount paid must be greater than zero.' };
+    }
+    if (amountPaid > Number(round.expected_total) + 0.01) {
+        return {
+            error: `Amount paid (₦${amountPaid.toLocaleString()}) cannot exceed the authorized round pool (₦${Number(round.expected_total).toLocaleString()}).`,
+        };
+    }
+    if (amountPaid > totalCollected + 0.01) {
+        return {
+            error: `Amount paid (₦${amountPaid.toLocaleString()}) cannot exceed the collected amount (₦${totalCollected.toLocaleString()}).`,
+        };
+    }
+
+    // Prevent a member from collecting twice in the same cycle
+    const [{ data: recipientSlot }, { count: priorPaidCount }] = await Promise.all([
+        supabase
+            .from('rotational_slots')
+            .select('id, has_collected')
+            .eq('cycle_id', round.cycle_id)
+            .eq('user_id', round.recipient_user_id)
+            .maybeSingle(),
+        supabase
+            .from('rotational_rounds')
+            .select('*', { count: 'exact', head: true })
+            .eq('cycle_id', round.cycle_id)
+            .eq('recipient_user_id', round.recipient_user_id)
+            .eq('payout_status', 'paid_out'),
+    ]);
+
+    if (recipientSlot?.has_collected || (priorPaidCount && priorPaidCount > 0)) {
+        return { error: 'This member has already collected their payout for this cycle.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const parsedPaymentDate = values.paymentDate?.trim()
+        ? new Date(`${values.paymentDate.trim()}T00:00:00Z`)
+        : null;
+    const paidOutAtISO =
+        parsedPaymentDate && !Number.isNaN(parsedPaymentDate.getTime())
+            ? parsedPaymentDate.toISOString()
+            : nowISO;
+
+    const { data: updatedRound, error: roundUpdateError } = await supabase
+        .from('rotational_rounds')
+        .update({
+            payout_status: 'paid_out',
+            paid_out_amount: amountPaid,
+            paid_out_at: paidOutAtISO,
+            paid_out_by: currentUser.id,
+            payout_reference: values.reference?.trim() || null,
+            payout_proof_url: values.proofUrl?.trim() || null,
+        })
+        .eq('id', round.id)
+        .neq('payout_status', 'paid_out')
+        .select('id')
+        .maybeSingle();
+
+    if (roundUpdateError) {
+        console.error('Error marking round paid out:', roundUpdateError);
+        return { error: 'Could not update round payout status.' };
+    }
+    if (!updatedRound) {
+        return { error: 'This round has already been paid out.' };
+    }
+
+    const { error: payoutLedgerError } = await supabase.from('rotational_payouts').insert({
+        cycle_id: round.cycle_id,
+        round_id: round.id,
+        group_id: values.groupId,
+        recipient_user_id: round.recipient_user_id,
+        amount: amountPaid,
+        paid_by: currentUser.id,
+        paid_at: paidOutAtISO,
+        reference: values.reference?.trim() || null,
+        proof_url: values.proofUrl?.trim() || null,
+        status: 'confirmed',
+    });
+
+    if (payoutLedgerError && payoutLedgerError.code === '23505') {
+        return { error: 'Duplicate payout blocked by database ledger constraint.' };
+    }
+
+    await supabase
+        .from('rotational_slots')
+        .update({ has_collected: true, collected_at: paidOutAtISO })
+        .eq('cycle_id', round.cycle_id)
+        .eq('user_id', round.recipient_user_id);
+
+    if (cycleConfig) {
+        const totalRounds = Number(cycleConfig.total_rounds || 1);
+        const isFinalRound = round.round_number >= totalRounds;
+        await supabase
+            .from('rotational_cycles')
+            .update({
+                current_round: isFinalRound ? totalRounds : round.round_number + 1,
+                // Keep active until Admin closes after verifying 100% of cycle obligations & payouts
+                status: 'active',
+            })
+            .eq('id', cycleConfig.id);
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+export async function closeRotationalCycle(groupId: string) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can close the contribution cycle.' };
+    }
+
+    const { data: cycle } = await supabase
+        .from('rotational_cycles')
+        .select('id, total_rounds, status')
+        .eq('group_id', groupId)
+        .single();
+
+    if (!cycle) {
+        return { error: 'Rotational cycle not found.' };
+    }
+    if (cycle.status === 'completed') {
+        return { error: 'This contribution cycle is already closed.' };
+    }
+    if (cycle.status !== 'active') {
+        return { error: 'Only an active cycle can be closed.' };
+    }
+
+    const [{ data: slots }, { data: rounds }, { data: contribs }, { count: pendingClaimsCount }] =
+        await Promise.all([
+            supabase
+                .from('rotational_slots')
+                .select('id, has_collected')
+                .eq('cycle_id', cycle.id),
+            supabase
+                .from('rotational_rounds')
+                .select('id, payout_status')
+                .eq('cycle_id', cycle.id),
+            supabase
+                .from('rotational_contributions')
+                .select('id, amount_due, amount_paid')
+                .eq('cycle_id', cycle.id),
+            supabase
+                .from('rotational_payment_claims')
+                .select('*', { count: 'exact', head: true })
+                .eq('cycle_id', cycle.id)
+                .eq('status', 'verification_pending'),
+        ]);
+
+    const allCollected = (slots || []).length > 0 && (slots || []).every((s) => s.has_collected);
+    const allRoundsPaid =
+        (rounds || []).length > 0 && (rounds || []).every((r) => r.payout_status === 'paid_out');
+    const unpaidObligations = (contribs || []).filter(
+        (c) => Number(c.amount_paid || 0) < Number(c.amount_due || 0) - 0.01
+    );
+
+    if (!allCollected || !allRoundsPaid) {
+        return { error: 'All members must receive their scheduled payouts before closing the cycle.' };
+    }
+    if (pendingClaimsCount && pendingClaimsCount > 0) {
+        return {
+            error: `Cannot close cycle while ${pendingClaimsCount} payment claim(s) are still awaiting verification.`,
+        };
+    }
+    if (unpaidObligations.length > 0) {
+        const unpaidSum = unpaidObligations.reduce(
+            (sum, c) => sum + Math.max(0, Number(c.amount_due) - Number(c.amount_paid || 0)),
+            0
+        );
+        return {
+            error: `Cannot close cycle: ₦${unpaidSum.toLocaleString()} across ${unpaidObligations.length} contribution obligation(s) remains unpaid.`,
+        };
+    }
+
+    const { error: closeError } = await supabase
+        .from('rotational_cycles')
+        .update({
+            status: 'completed',
+            current_round: Number(cycle.total_rounds || rounds?.length || 1),
+        })
+        .eq('id', cycle.id);
+
+    if (closeError) {
+        console.error('Error closing cycle:', closeError);
+        return { error: 'Could not close contribution cycle.' };
+    }
+
+    revalidatePath(`/groups/${groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+export async function replaceRotationalMember(values: {
+    groupId: string;
+    outgoingUserId: string;
+    replacementUserId: string;
+    agreementNote: string;
+    acceptPostPayoutTransfer?: boolean;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only an authorized group admin can manage member replacement.' };
+    }
+
+    if (!values.outgoingUserId || !values.replacementUserId) {
+        return { error: 'Select both the outgoing member and replacement member.' };
+    }
+    if (values.outgoingUserId === values.replacementUserId) {
+        return { error: 'Replacement member must be a different person.' };
+    }
+    if (!values.agreementNote || values.agreementNote.trim().length < 10) {
+        return {
+            error: 'Document the replacement agreement (at least 10 characters) before proceeding.',
+        };
+    }
+
+    const [{ data: cycle }, { data: groupMemberCheck }] = await Promise.all([
+        supabase
+            .from('rotational_cycles')
+            .select('id, status')
+            .eq('group_id', values.groupId)
+            .single(),
+        supabase
+            .from('group_members')
+            .select('user_id')
+            .eq('group_id', values.groupId)
+            .eq('user_id', values.replacementUserId)
+            .maybeSingle(),
+    ]);
+
+    if (!cycle || cycle.status !== 'active') {
+        return { error: 'Member replacement applies only to active contribution cycles.' };
+    }
+    if (!groupMemberCheck) {
+        return {
+            error: 'Invite or add the replacement person to this group before assigning them to the cycle.',
+        };
+    }
+
+    const [{ data: slots }, { data: rounds }, { data: outgoingContribs }] = await Promise.all([
+        supabase
+            .from('rotational_slots')
+            .select('id, user_id, slot_order, has_collected')
+            .eq('cycle_id', cycle.id)
+            .order('slot_order', { ascending: true }),
+        supabase
+            .from('rotational_rounds')
+            .select('id, round_number, recipient_user_id, payout_status')
+            .eq('cycle_id', cycle.id),
+        supabase
+            .from('rotational_contributions')
+            .select('id, round_id, amount_due, amount_paid, status')
+            .eq('cycle_id', cycle.id)
+            .eq('user_id', values.outgoingUserId),
+    ]);
+
+    const currentSlots = slots || [];
+    const outgoingSlot = currentSlots.find((s) => s.user_id === values.outgoingUserId);
+    if (!outgoingSlot) {
+        return { error: 'Outgoing member is not assigned a slot in this cycle.' };
+    }
+
+    const existingReplacementSlot = currentSlots.find((s) => s.user_id === values.replacementUserId);
+    if (existingReplacementSlot) {
+        return { error: 'Replacement member already holds a collection slot in this cycle.' };
+    }
+
+    const roundMap = new Map((rounds || []).map((r) => [r.id, r]));
+    const totalRemainingObligation = (outgoingContribs || []).reduce(
+        (sum, c) => sum + Math.max(0, Number(c.amount_due || 0) - Number(c.amount_paid || 0)),
+        0
+    );
+
+    if (outgoingSlot.has_collected && totalRemainingObligation > 0 && !values.acceptPostPayoutTransfer) {
+        return {
+            error: `Outgoing member already collected their payout and still has ₦${totalRemainingObligation.toLocaleString()} in unpaid obligations. Acknowledge post-payout obligation assumption first.`,
+        };
+    }
+
+    const openUnpaidContribIds = (outgoingContribs || [])
+        .filter((c) => {
+            const r = roundMap.get(c.round_id);
+            const paid = Number(c.amount_paid || 0);
+            return r && r.payout_status !== 'paid_out' && paid <= 0.01;
+        })
+        .map((c) => c.id);
+
+    const nowISO = new Date().toISOString();
+
+    // Preserve already-collected payouts/slots & all paid historical records;
+    // only reassign uncollected payout slot + open unpaid contribution obligations.
+    if (!outgoingSlot.has_collected) {
+        await supabase
+            .from('rotational_slots')
+            .update({
+                user_id: values.replacementUserId,
+                confirmed: true,
+                confirmed_at: nowISO,
+            })
+            .eq('id', outgoingSlot.id);
+
+        const futureRecipientRoundIds = (rounds || [])
+            .filter(
+                (r) => r.recipient_user_id === values.outgoingUserId && r.payout_status !== 'paid_out'
+            )
+            .map((r) => r.id);
+
+        if (futureRecipientRoundIds.length > 0) {
+            await supabase
+                .from('rotational_rounds')
+                .update({ recipient_user_id: values.replacementUserId })
+                .in('id', futureRecipientRoundIds);
+        }
+    }
+
+    if (openUnpaidContribIds.length > 0) {
+        await supabase
+            .from('rotational_contributions')
+            .update({ user_id: values.replacementUserId })
+            .in('id', openUnpaidContribIds);
+    }
+
+    const previousOrder = currentSlots.map((s) => ({
+        slot_order: s.slot_order,
+        user_id: s.user_id,
+        has_collected: s.has_collected,
+    }));
+    const newOrder = currentSlots.map((s) => ({
+        slot_order: s.slot_order,
+        user_id: s.user_id === values.outgoingUserId && !outgoingSlot.has_collected
+            ? values.replacementUserId
+            : s.user_id,
+        obligation_assumed_by:
+            s.user_id === values.outgoingUserId ? values.replacementUserId : undefined,
+    }));
+
+    await supabase.from('rotational_order_history').insert({
+        cycle_id: cycle.id,
+        group_id: values.groupId,
+        changed_by: currentUser.id,
+        reason: `Member replacement (slot #${outgoingSlot.slot_order}${
+            outgoingSlot.has_collected ? ' [already collected]' : ''
+        }; ₦${totalRemainingObligation.toLocaleString()} remaining obligations): ${values.agreementNote.trim()}`,
+        previous_order: previousOrder,
+        new_order: newOrder,
+    });
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
     return { success: true };
 }
 

@@ -31,15 +31,91 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import React from "react";
 import { Loader2 } from "lucide-react";
 import { createGroup } from "@/app/actions";
+import { getDurationLabel, type RotationalFrequency } from "@/lib/rotational/schedule";
 
 const formSchema = z.object({
+  groupKind: z.enum(["shared_expense", "rotational"], {
+    required_error: "Please choose the type of contribution group.",
+  }),
   name: z.string().min(2, {
     message: "Group name must be at least 2 characters.",
   }),
+  description: z.string().optional(),
   iconUrl: z.string().optional(),
   type: z.enum(["friends", "house", "church", "event", "custom"], {
-      required_error: "Please select a group type."
+    required_error: "Please select a category.",
   }),
+  customCategory: z.string().optional(),
+  contributionAmount: z.coerce.number().optional(),
+  frequency: z.enum(["daily", "weekly", "biweekly", "twice_monthly", "monthly", "quarterly", "custom"]).optional(),
+  customIntervalDays: z.coerce.number().optional(),
+  startDate: z.string().optional(),
+  targetMembers: z.coerce.number().optional(),
+  deadlineDay: z.coerce.number().optional(),
+  payoutDay: z.coerce.number().optional(),
+  payoutOffsetDays: z.coerce.number().optional(),
+  requireFullCollection: z.boolean().optional(),
+}).superRefine((data, ctx) => {
+  if (data.type === "custom" && (!data.customCategory || data.customCategory.trim().length < 2)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Please enter a custom category name (at least 2 characters).",
+      path: ["customCategory"],
+    });
+  }
+  if (data.groupKind === "rotational") {
+    if (!data.contributionAmount || data.contributionAmount <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Please enter a contribution amount greater than 0.",
+        path: ["contributionAmount"],
+      });
+    }
+    if (!data.frequency) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Please select a contribution frequency.",
+        path: ["frequency"],
+      });
+    }
+    if (data.frequency === "custom" && (!data.customIntervalDays || data.customIntervalDays < 1)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Enter custom interval in days (at least 1).",
+        path: ["customIntervalDays"],
+      });
+    }
+    if (!data.targetMembers || data.targetMembers < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "A rotational group requires at least 2 members.",
+        path: ["targetMembers"],
+      });
+    }
+    if (!data.startDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Please choose a cycle start date.",
+        path: ["startDate"],
+      });
+    }
+    if (data.frequency === "monthly" || data.frequency === "quarterly") {
+      if (data.deadlineDay && (data.deadlineDay < 1 || data.deadlineDay > 28)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Use a day between 1 and 28 so every month is valid.",
+          path: ["deadlineDay"],
+        });
+      }
+      if (data.payoutDay && (data.payoutDay < 1 || data.payoutDay > 28)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Use a day between 1 and 28 so every month is valid.",
+          path: ["payoutDay"],
+        });
+      }
+    }
+  }
 });
 
 const groupIcons = PlaceHolderImages.filter((img) =>
@@ -51,47 +127,74 @@ export function CreateGroupForm() {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
+  const todayISO = React.useMemo(() => new Date().toISOString().split("T")[0], []);
+
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
+      groupKind: "shared_expense",
       name: "",
+      description: "",
       iconUrl: "",
+      customCategory: "",
+      frequency: "monthly",
+      customIntervalDays: 10,
+      startDate: todayISO,
+      targetMembers: 10,
+      deadlineDay: 5,
+      payoutDay: 7,
+      payoutOffsetDays: 2,
+      requireFullCollection: true,
     },
   });
+
+  const groupKind = form.watch("groupKind");
+  const selectedCategory = form.watch("type");
+  const frequency = form.watch("frequency");
+  const customIntervalDays = form.watch("customIntervalDays");
+  const contributionAmount = form.watch("contributionAmount") || 0;
+  const targetMembers = form.watch("targetMembers") || 0;
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
     setIsSubmitting(true);
     const result = await createGroup(values);
-    
+
     if (result?.error) {
       toast({
         variant: "destructive",
         title: "Failed to create group",
         description: result.error,
       });
-       setIsSubmitting(false);
+      setIsSubmitting(false);
     } else if (result?.groupId) {
       toast({
         title: "Step 1 Complete",
-        description: `The group "${values.name}" has been created. Now add your members.`,
+        description:
+          values.groupKind === "rotational"
+            ? `Rotational group "${values.name}" created. Invite your ${values.targetMembers} members next.`
+            : `The group "${values.name}" has been created. Now add your members.`,
       });
       router.push(`/groups/${result.groupId}/add-members`);
     } else {
-        toast({
-            variant: "destructive",
-            title: "An unexpected error occurred",
-            description: "Please try again.",
-        });
-        setIsSubmitting(false);
+      toast({
+        variant: "destructive",
+        title: "An unexpected error occurred",
+        description: "Please try again.",
+      });
+      setIsSubmitting(false);
     }
   }
 
   return (
     <Card className="w-full max-w-2xl mx-auto">
       <CardHeader>
-        <CardTitle>Group Details</CardTitle>
+        <CardTitle>
+          {groupKind === "rotational"
+            ? "Step 1: Contribution Details"
+            : "Group Details"}
+        </CardTitle>
         <CardDescription>
-          Set up a group to share costs and keep things clear. No wahala.
+          Choose whether you are tracking shared expenses or running a rotating Ajo / Esusu / Adashe contribution cycle.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -99,13 +202,85 @@ export function CreateGroupForm() {
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
             <FormField
               control={form.control}
+              name="groupKind"
+              render={({ field }) => (
+                <FormItem className="space-y-3">
+                  <FormLabel className="text-base font-semibold">
+                    What type of contribution group are you creating?
+                  </FormLabel>
+                  <FormControl>
+                    <RadioGroup
+                      onValueChange={field.onChange}
+                      value={field.value}
+                      className="grid gap-3"
+                    >
+                      <label
+                        htmlFor="kind-shared"
+                        className={`flex items-start gap-3 rounded-lg border p-4 cursor-pointer transition-colors ${
+                          field.value === "shared_expense"
+                            ? "border-primary bg-primary/5"
+                            : "border-input hover:bg-muted/40"
+                        }`}
+                      >
+                        <RadioGroupItem
+                          value="shared_expense"
+                          id="kind-shared"
+                          className="mt-1"
+                        />
+                        <div className="space-y-1">
+                          <p className="font-medium leading-none">
+                            Option A: Shared Expense Group
+                          </p>
+                          <p className="text-sm text-muted-foreground">
+                            For groups that share bills, purchases, and group collections (e.g. NEPA bills, rent, clothing, events).
+                          </p>
+                        </div>
+                      </label>
+
+                      <label
+                        htmlFor="kind-rotational"
+                        className={`flex items-start gap-3 rounded-lg border p-4 cursor-pointer transition-colors ${
+                          field.value === "rotational"
+                            ? "border-primary bg-primary/5"
+                            : "border-input hover:bg-muted/40"
+                        }`}
+                      >
+                        <RadioGroupItem
+                          value="rotational"
+                          id="kind-rotational"
+                          className="mt-1"
+                        />
+                        <div className="space-y-1">
+                          <p className="font-medium leading-none">
+                            Option B: Rotational Contribution Group (Ajo / Esusu / Adashe)
+                          </p>
+                          <p className="text-sm text-muted-foreground">
+                            Members contribute fixed amounts regularly and take turns collecting the pooled money.
+                          </p>
+                        </div>
+                      </label>
+                    </RadioGroup>
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
               name="name"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Group Name</FormLabel>
+                  <FormLabel>
+                    {groupKind === "rotational" ? "Contribution Name" : "Group Name"}
+                  </FormLabel>
                   <FormControl>
                     <Input
-                      placeholder="e.g. 'Room 4 NEPA & Water'"
+                      placeholder={
+                        groupKind === "rotational"
+                          ? "e.g. Monthly Ajo"
+                          : "e.g. 'Room 4 NEPA & Water'"
+                      }
                       {...field}
                     />
                   </FormControl>
@@ -116,17 +291,300 @@ export function CreateGroupForm() {
                 </FormItem>
               )}
             />
-            
+
+            {groupKind === "rotational" && (
+              <div className="space-y-5 rounded-lg border bg-muted/20 p-4">
+                <FormField
+                  control={form.control}
+                  name="description"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Description (Optional)</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder="e.g. Monthly family contribution"
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <div className="grid sm:grid-cols-3 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="contributionAmount"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Contribution Amount (₦)</FormLabel>
+                        <FormControl>
+                          <Input
+                            type="number"
+                            placeholder="e.g. 5000"
+                            {...field}
+                            onChange={(e) =>
+                              field.onChange(
+                                e.target.value === "" ? "" : parseFloat(e.target.value)
+                              )
+                            }
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="frequency"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Frequency</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select frequency" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="daily">Daily</SelectItem>
+                            <SelectItem value="weekly">Weekly</SelectItem>
+                            <SelectItem value="biweekly">Biweekly (every 14 days)</SelectItem>
+                            <SelectItem value="twice_monthly">Twice-monthly (twice per month)</SelectItem>
+                            <SelectItem value="monthly">Monthly</SelectItem>
+                            <SelectItem value="quarterly">Quarterly</SelectItem>
+                            <SelectItem value="custom">Custom interval</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="targetMembers"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Number of Members</FormLabel>
+                        <FormControl>
+                          <Input
+                            type="number"
+                            min={2}
+                            placeholder="e.g. 10"
+                            {...field}
+                            onChange={(e) =>
+                              field.onChange(
+                                e.target.value === "" ? "" : parseInt(e.target.value, 10)
+                              )
+                            }
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {frequency === "custom" && (
+                  <FormField
+                    control={form.control}
+                    name="customIntervalDays"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Custom Interval (Days between rounds)</FormLabel>
+                        <FormControl>
+                          <Input
+                            type="number"
+                            min={1}
+                            placeholder="e.g. 10"
+                            {...field}
+                            onChange={(e) =>
+                              field.onChange(
+                                e.target.value === "" ? "" : parseInt(e.target.value, 10)
+                              )
+                            }
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
+
+                <div className="grid sm:grid-cols-3 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="startDate"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Start Date</FormLabel>
+                        <FormControl>
+                          <Input type="date" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  {(frequency === "monthly" || frequency === "quarterly") ? (
+                    <>
+                      <FormField
+                        control={form.control}
+                        name="deadlineDay"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Contribution Deadline (Day)</FormLabel>
+                            <FormControl>
+                              <Input
+                                type="number"
+                                min={1}
+                                max={28}
+                                placeholder="e.g. 5"
+                                {...field}
+                                onChange={(e) =>
+                                  field.onChange(
+                                    e.target.value === "" ? "" : parseInt(e.target.value, 10)
+                                  )
+                                }
+                              />
+                            </FormControl>
+                            <FormDescription>Day of month (1–28)</FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name="payoutDay"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Payout / Collection Day</FormLabel>
+                            <FormControl>
+                              <Input
+                                type="number"
+                                min={1}
+                                max={28}
+                                placeholder="e.g. 7"
+                                {...field}
+                                onChange={(e) =>
+                                  field.onChange(
+                                    e.target.value === "" ? "" : parseInt(e.target.value, 10)
+                                  )
+                                }
+                              />
+                            </FormControl>
+                            <FormDescription>Separate from deadline</FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </>
+                  ) : (
+                    <FormField
+                      control={form.control}
+                      name="payoutOffsetDays"
+                      render={({ field }) => (
+                        <FormItem className="sm:col-span-2">
+                          <FormLabel>Days Between Contribution Deadline &amp; Payout</FormLabel>
+                          <FormControl>
+                            <Input
+                              type="number"
+                              min={0}
+                              placeholder="e.g. 2"
+                              {...field}
+                              onChange={(e) =>
+                                field.onChange(
+                                  e.target.value === "" ? "" : parseInt(e.target.value, 10)
+                                )
+                              }
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            Gives time to verify member contributions before releasing the payout.
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
+                </div>
+
+                <FormField
+                  control={form.control}
+                  name="requireFullCollection"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Payout Release Rule</FormLabel>
+                      <Select
+                        onValueChange={(val) => field.onChange(val === "full")}
+                        value={field.value === false ? "partial" : "full"}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder="Select payout rule" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="full">
+                            Require 100% full collection before payout (Recommended Default)
+                          </SelectItem>
+                          <SelectItem value="partial">
+                            Allow early partial payout before all members have paid
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormDescription>
+                        Default requires every member to contribute before releasing that round&apos;s payout.
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {targetMembers >= 2 && contributionAmount > 0 && (
+                  <div className="rounded-md bg-background border p-3 text-xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Rounds: <strong>{targetMembers} rounds</strong>
+                      </span>
+                      <span>
+                        Pool per Round:{' '}
+                        <strong className="text-primary">
+                          ₦{(contributionAmount * targetMembers).toLocaleString()}
+                        </strong>
+                      </span>
+                      <span>
+                        Cycle Duration:{' '}
+                        <strong>
+                          {getDurationLabel(
+                            targetMembers,
+                            (frequency || 'monthly') as RotationalFrequency,
+                            customIntervalDays
+                          )}
+                        </strong>
+                      </span>
+                    </div>
+                    <p className="text-muted-foreground">
+                      Number of payout rounds is set by participating members (1 payout per member), independent of frequency. Biweekly runs strictly every 14 days.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             <FormField
               control={form.control}
               name="type"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Group Type</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                  <FormLabel>Category</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
                       <SelectTrigger>
-                        <SelectValue placeholder="Select a group type" />
+                        <SelectValue placeholder="Select a category" />
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
@@ -137,13 +595,35 @@ export function CreateGroupForm() {
                       <SelectItem value="custom">Custom</SelectItem>
                     </SelectContent>
                   </Select>
-                   <FormDescription>
+                  <FormDescription>
                     This helps organize your groups.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
             />
+
+            {selectedCategory === "custom" && (
+              <FormField
+                control={form.control}
+                name="customCategory"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Custom Category Name</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="e.g. Office Team, Family, Alumni Association"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      Enter your own category label manually.
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
 
             <FormField
               control={form.control}
@@ -199,7 +679,9 @@ export function CreateGroupForm() {
 
             <Button type="submit" className="w-full" disabled={isSubmitting}>
               {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Continue to Add Members
+              {groupKind === "rotational"
+                ? "Continue to Step 2: Invite Members"
+                : "Continue to Add Members"}
             </Button>
           </form>
         </Form>

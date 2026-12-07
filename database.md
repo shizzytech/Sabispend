@@ -49,6 +49,7 @@ Stores expense-sharing groups.
 | `id` | `uuid` | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | Unique identifier for the group. |
 | `name` | `text` | `NOT NULL` | Name of the group. |
 | `icon_url` | `text` | | URL or identifier for the group's icon. |
+| `group_kind` | `text` | `NOT NULL`, `DEFAULT 'shared_expense'`, `CHECK (group_kind IN ('shared_expense', 'rotational'))` | `'shared_expense'` for shared bills/collections; `'rotational'` for Ajo/Esusu/Adashe rotating contributions. |
 | `owner_id` | `uuid` | `NOT NULL`, `REFERENCES public.users(id)` | Canonical `users.id` of the authenticated creator/owner. |
 | `created_at` | `timestamptz` | `DEFAULT now()` | Timestamp when the group was created. |
 
@@ -160,7 +161,17 @@ Records money paid out to an external service provider (both upfront advances an
 | `created_by` | `uuid` | `REFERENCES public.users(id)` | Canonical `users.id` of the person who recorded the disbursement. |
 | `created_at` | `timestamptz` | `DEFAULT now()` | Timestamp when the disbursement was recorded. |
 
-### 10. Planned / Reserved Tables (Not Yet Queried in `src/`)
+### 10. Rotational Contribution Tables (`group_kind = 'rotational'`)
+
+- **`public.rotational_cycles`**: `id` (`uuid PK`), `group_id` (`uuid UNIQUE REFERENCES groups(id)`), `description` (`text`), `contribution_amount` (`numeric > 0`), `frequency` (`'daily' | 'weekly' | 'biweekly' | 'twice_monthly' | 'monthly' | 'quarterly' | 'custom'`), `custom_interval_days` (`integer`), `start_date` (`date`), `target_members` (`integer`), `deadline_day` (`integer`), `payout_day` (`integer`), `payout_offset_days` (`integer DEFAULT 2`), `require_full_collection` (`boolean DEFAULT true`), `current_round` (`integer DEFAULT 1`), `total_rounds` (`integer`), `status` (`'draft' | 'active' | 'completed'`), `created_by` (`uuid REFERENCES users(id)`), `created_at`.
+- **`public.rotational_slots`**: `id` (`uuid PK`), `cycle_id`, `group_id`, `user_id`, `slot_order` (`integer >= 1`), `has_collected` (`boolean DEFAULT false`), `collected_at` (`timestamptz`), `confirmed` (`boolean DEFAULT false`), `confirmed_at` (`timestamptz`), `UNIQUE (cycle_id, user_id)`, `UNIQUE (cycle_id, slot_order)`.
+- **`public.rotational_rounds`**: `id` (`uuid PK`), `cycle_id`, `group_id`, `round_number` (`integer >= 1`), `recipient_user_id` (`uuid REFERENCES users(id)`), `contribution_deadline` (`date`), `due_date` (`date` — payout date), `expected_total` (`numeric`), `payout_status` (`'collecting' | 'ready_for_payout' | 'paid_out'`), `paid_out_amount` (`numeric`), `paid_out_at`, `paid_out_by`, `payout_reference`, `payout_proof_url` (`text`), `UNIQUE (cycle_id, round_number)`, `UNIQUE (cycle_id, recipient_user_id)`.
+- **`public.rotational_contributions`**: `id` (`uuid PK`), `round_id`, `cycle_id`, `group_id`, `user_id`, `amount_due` (`numeric`), `amount_paid` (`numeric DEFAULT 0` — derived from confirmed transactions in `rotational_payment_claims`), `status` (`'pending' | 'payment_submitted' | 'verification_pending' | 'confirmed' | 'partially_paid' | 'overdue' | 'paid'`), `paid_at`, `payment_method`, `reference`, `recorded_by`, `UNIQUE (round_id, user_id)`.
+- **`public.rotational_payment_claims`** (Individual payment transactions ledger): `id` (`uuid PK`), `contribution_id` (`REFERENCES rotational_contributions(id)`), `round_id`, `cycle_id`, `group_id`, `user_id`, `amount` (`numeric > 0`), `payment_method`, `payment_date`, `reference`, `status` (`'verification_pending' | 'confirmed' | 'rejected'`), `rejection_reason`, `verified_by` (`REFERENCES users(id)`), `verified_at`, `created_at`. Every installment (e.g. ₦2,000 + ₦3,000) is stored as an individual row rather than overwriting `amount_paid`.
+- **`public.rotational_payouts`** (Dedicated payout disbursements ledger): `id` (`uuid PK`), `cycle_id`, `round_id` (`UNIQUE REFERENCES rotational_rounds(id)`), `group_id`, `recipient_user_id` (`uuid REFERENCES users(id)`), `amount` (`numeric > 0`), `paid_by` (`uuid REFERENCES users(id)`), `paid_at` (`timestamptz`), `reference` (`text`), `proof_url` (`text`), `status` (`'pending' | 'confirmed'`), `UNIQUE (cycle_id, recipient_user_id)`.
+- **`public.rotational_order_history`**: `id` (`uuid PK`), `cycle_id`, `group_id`, `changed_by` (`uuid REFERENCES users(id)`), `reason` (`text`), `previous_order` (`jsonb`), `new_order` (`jsonb`), `created_at`.
+
+### 11. Planned / Reserved Tables (Not Yet Queried in `src/`)
 
 The following tables are part of the target design for payment verification and reminders:
 

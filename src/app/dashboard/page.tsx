@@ -16,7 +16,9 @@ import type { Group } from '@/lib/definitions';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth/require-user';
 import { GuestUpgradePrompt } from '@/components/guest-upgrade-prompt';
+import { Badge } from '@/components/ui/badge';
 import { getSplitRemainingAmount, normalizeFundingType } from '@/lib/expenses/calculations';
+import { getFrequencyLabel, getFrequencyNoun, type RotationalFrequency } from '@/lib/rotational/schedule';
 
 // Re-exporting Expense and ExpenseSplit with correct FK names for this page
 type Expense = {
@@ -73,20 +75,63 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
 
   const groupIds = groupMemberships?.map(gm => gm.group_id) || [];
   
-  let userGroups: (Group & { member_count: number, expense_count: number })[] = [];
+  let userGroups: (Group & {
+    member_count: number;
+    expense_count: number;
+    group_kind?: string;
+    rotational_summary?: string | null;
+  })[] = [];
   let allExpenses: Expense[] = [];
+  let pendingRotationalContribs: {
+    group_id: string;
+    amount_due: number;
+    amount_paid: number;
+    round_number: number;
+    frequency: RotationalFrequency;
+  }[] = [];
 
   if (groupIds.length > 0) {
-    const { data: groupsData } = await supabase
-        .from('groups')
-        .select(`
-            *,
-            group_members(count),
-            expenses(count)
-        `)
-        .in('id', groupIds);
-    
-    userGroups = groupsData?.map(g => ({
+    const [{ data: groupsData }, { data: expensesData }, { data: cyclesData }, { data: myRotContribs }] =
+      await Promise.all([
+        supabase
+          .from('groups')
+          .select(`
+              *,
+              group_members(count),
+              expenses(count)
+          `)
+          .in('id', groupIds),
+        supabase
+          .from('expenses')
+          .select('*, expense_splits(*)')
+          .in('group_id', groupIds),
+        supabase
+          .from('rotational_cycles')
+          .select('group_id, contribution_amount, frequency, current_round, total_rounds, status')
+          .in('group_id', groupIds),
+        supabase
+          .from('rotational_contributions')
+          .select('group_id, amount_due, amount_paid, status, rotational_rounds!inner(round_number, rotational_cycles!inner(frequency, current_round, status))')
+          .eq('user_id', currentUserId)
+          .not('status', 'in', '(confirmed,paid)'),
+      ]);
+
+    const cycleByGroup = new Map<string, any>();
+    cyclesData?.forEach((c) => cycleByGroup.set(c.group_id, c));
+
+    userGroups = groupsData?.map(g => {
+      const cycle = cycleByGroup.get(g.id);
+      let rotationalSummary: string | null = null;
+      if (cycle) {
+        const freq = getFrequencyLabel(cycle.frequency as RotationalFrequency);
+        rotationalSummary =
+          cycle.status === 'draft'
+            ? `Rotational (${freq}) · Setting order`
+            : cycle.status === 'completed'
+            ? `Rotational (${freq}) · Completed`
+            : `Rotational (${freq}) · ${getFrequencyNoun(cycle.frequency)} ${cycle.current_round} of ${cycle.total_rounds || '?'}`;
+      }
+      return {
         ...g,
         id: g.id,
         name: g.name,
@@ -95,16 +140,29 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
         members: [],
         expenses: [],
         creatorId: g.owner_id,
-        inviteCode: '', // This is now in invites table
+        inviteCode: '',
+        group_kind: g.group_kind || 'shared_expense',
+        rotational_summary: rotationalSummary,
         member_count: (g.group_members[0] as any)?.count || 0,
         expense_count: (g.expenses[0] as any)?.count || 0,
-    })) || [];
+      };
+    }) || [];
 
-    const { data: expensesData } = await supabase
-        .from('expenses')
-        .select('*, expense_splits(*)')
-        .in('group_id', groupIds);
     allExpenses = expensesData as any || [];
+
+    pendingRotationalContribs = (myRotContribs || [])
+      .filter((rc: any) => {
+        const round = rc.rotational_rounds;
+        const cyc = round?.rotational_cycles;
+        return cyc?.status === 'active' && round?.round_number === cyc?.current_round;
+      })
+      .map((rc: any) => ({
+        group_id: rc.group_id,
+        amount_due: Number(rc.amount_due),
+        amount_paid: Number(rc.amount_paid || 0),
+        round_number: rc.rotational_rounds.round_number,
+        frequency: rc.rotational_rounds.rotational_cycles.frequency as RotationalFrequency,
+      }));
   }
 
   // Calculate Balances
@@ -138,6 +196,13 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
       if (remaining > 0 && (fundingType !== 'reimbursement' || expense.paid_by_user_id !== currentUserId)) {
         pendingSharesTotal += remaining;
       }
+    }
+  });
+
+  pendingRotationalContribs.forEach((rc) => {
+    const remaining = Math.max(0, rc.amount_due - rc.amount_paid);
+    if (remaining > 0) {
+      pendingSharesTotal += remaining;
     }
   });
 
@@ -181,6 +246,19 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
           : (expense.paid_by_user_id ? userMap.get(expense.paid_by_user_id) : null) || 'Someone';
         pendingItems.shares.push({ to: payerName, amount: remaining, for: expenseLabel, group: groupName });
       }
+    }
+  });
+
+  pendingRotationalContribs.forEach((rc) => {
+    const remaining = Math.max(0, rc.amount_due - rc.amount_paid);
+    if (remaining > 0) {
+      const groupName = userGroups.find((g) => g.id === rc.group_id)?.name || 'Rotational Group';
+      pendingItems.shares.push({
+        to: `${groupName} (Ajo)`,
+        amount: remaining,
+        for: `${getFrequencyNoun(rc.frequency)} ${rc.round_number} Contribution`,
+        group: groupName,
+      });
     }
   });
 
@@ -319,9 +397,13 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
                         </div>
                       </CardHeader>
                       <CardContent className="flex-grow">
-                        <p className="text-sm text-muted-foreground">
-                          {group.expense_count} expenses tracked.
-                        </p>
+                        {group.rotational_summary ? (
+                          <Badge variant="outline">{group.rotational_summary}</Badge>
+                        ) : (
+                          <p className="text-sm text-muted-foreground">
+                            {group.expense_count} expenses tracked.
+                          </p>
+                        )}
                       </CardContent>
                     </Card>
                   </Link>

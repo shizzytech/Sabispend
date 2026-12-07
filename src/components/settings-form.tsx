@@ -66,6 +66,52 @@ export function SettingsForm({ authUser, userGroups: initialGroups, userId }: Se
   };
 
   const handleLeaveGroup = async (groupId: string, groupName: string) => {
+    const { data: activeCycle } = await supabase
+      .from('rotational_cycles')
+      .select('id')
+      .eq('group_id', groupId)
+      .eq('status', 'active')
+      .maybeSingle();
+
+    if (activeCycle) {
+      const [{ data: mySlot }, { data: myContribs }] = await Promise.all([
+        supabase
+          .from('rotational_slots')
+          .select('has_collected')
+          .eq('cycle_id', activeCycle.id)
+          .eq('user_id', userId)
+          .maybeSingle(),
+        supabase
+          .from('rotational_contributions')
+          .select('amount_due, amount_paid')
+          .eq('cycle_id', activeCycle.id)
+          .eq('user_id', userId),
+      ]);
+
+      const unpaidObligation = (myContribs || []).reduce(
+        (sum, c) => sum + Math.max(0, Number(c.amount_due || 0) - Number(c.amount_paid || 0)),
+        0
+      );
+
+      if (mySlot?.has_collected && unpaidObligation > 0) {
+        toast({
+          variant: 'destructive',
+          title: 'Cannot leave active cycle',
+          description: `You have already collected a payout in "${groupName}" and still owe ₦${unpaidObligation.toLocaleString()} across remaining rounds. Contact your group Admin for a documented replacement.`,
+        });
+        return;
+      }
+
+      if (unpaidObligation > 0) {
+        toast({
+          variant: 'destructive',
+          title: 'Outstanding contribution obligation',
+          description: `You still have ₦${unpaidObligation.toLocaleString()} scheduled in "${groupName}". Ask your Admin to replace your slot formally first.`,
+        });
+        return;
+      }
+    }
+
     const { error } = await supabase
         .from('group_members')
         .delete()
