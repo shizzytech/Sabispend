@@ -70,12 +70,14 @@ import {
   type RotationalFrequency,
 } from '@/lib/rotational/schedule';
 import { useToast } from '@/hooks/use-toast';
+import { buildWhatsAppUrl } from '@/lib/phone';
 import GentleReminderForm from '@/components/gentle-reminder-form';
 
 export type RotationalMember = {
   id: string;
   display_name: string | null;
   avatar_url: string | null;
+  phone_number?: string | null;
 };
 
 export type RotationalCycle = {
@@ -1243,6 +1245,7 @@ export function RotationalGroupView({
   groupId,
   groupName,
   currentUserId,
+  senderPhoneNumber,
   isAdmin,
   members,
   cycle,
@@ -1255,6 +1258,7 @@ export function RotationalGroupView({
   groupId: string;
   groupName: string;
   currentUserId: string;
+  senderPhoneNumber?: string | null;
   isAdmin: boolean;
   members: RotationalMember[];
   cycle: RotationalCycle;
@@ -2299,6 +2303,15 @@ export function RotationalGroupView({
 
                 {isAdmin && outstandingReminderItems.length > 0 && (
                   <div className="rounded-lg border bg-muted/20 p-3 space-y-2.5">
+                    {!senderPhoneNumber && (
+                      <div className="rounded border border-amber-500/40 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+                        Register your WhatsApp number in{' '}
+                        <Link href="/settings" className="underline font-medium">
+                          Profile Settings
+                        </Link>{' '}
+                        before sending direct WhatsApp reminders.
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-semibold flex items-center gap-1.5">
                         <Bell className="h-3.5 w-3.5 text-primary" />
@@ -2350,16 +2363,22 @@ export function RotationalGroupView({
                               <Copy className="h-3 w-3 mr-1" />
                               Copy
                             </Button>
-                            <Button asChild variant="ghost" size="sm" className="h-6 px-2 text-xs">
-                              <a
-                                href={`https://wa.me/?text=${encodeURIComponent(item.message)}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                <Send className="h-3 w-3 mr-1" />
-                                WhatsApp
-                              </a>
-                            </Button>
+                            {senderPhoneNumber ? (
+                              <Button asChild variant="ghost" size="sm" className="h-6 px-2 text-xs">
+                                <a
+                                  href={buildWhatsAppUrl(item.member.phone_number, item.message)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  <Send className="h-3 w-3 mr-1" />
+                                  {item.member.phone_number ? 'Send to WhatsApp' : 'WhatsApp'}
+                                </a>
+                              </Button>
+                            ) : (
+                              <Button asChild variant="outline" size="sm" className="h-6 px-2 text-xs">
+                                <Link href="/settings">Register #</Link>
+                              </Button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -2513,6 +2532,8 @@ export function RotationalGroupView({
                                         ],
                                       }}
                                       groupName={groupName}
+                                      groupId={groupId}
+                                      senderPhoneNumber={senderPhoneNumber}
                                       remainingAmount={remaining}
                                       amountPaid={paidAmount}
                                       totalShareAmount={Number(contrib.amount_due)}

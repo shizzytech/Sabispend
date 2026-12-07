@@ -12,7 +12,7 @@ export default async function SettingsPage() {
 
   const { data: user } = await supabase
     .from('users')
-    .select('id')
+    .select('id, display_name, phone_number')
     .eq('auth_id', authUser.id)
     .single();
   
@@ -69,7 +69,13 @@ export default async function SettingsPage() {
             <h1 className="font-headline text-3xl md:text-4xl">Settings</h1>
             <p className="text-muted-foreground">Manage your account and app preferences.</p>
           </div>
-          <SettingsForm authUser={authUser} userGroups={userGroups} userId={user.id} />
+          <SettingsForm
+            authUser={authUser}
+            userGroups={userGroups}
+            userId={user.id}
+            initialDisplayName={user.display_name}
+            initialPhoneNumber={user.phone_number}
+          />
         </div>
       </main>
     </div>

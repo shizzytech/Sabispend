@@ -11,6 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import Link from 'next/link';
 import { ChevronRight, Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { normalizePhoneForStorage } from '@/lib/phone';
 import { useRouter } from 'next/navigation';
 import type { User as AuthUser } from '@supabase/supabase-js';
 
@@ -24,28 +25,46 @@ type SettingsFormProps = {
   authUser: AuthUser;
   userGroups: GroupWithMemberCount[];
   userId: string;
+  initialDisplayName?: string | null;
+  initialPhoneNumber?: string | null;
 }
 
-export function SettingsForm({ authUser, userGroups: initialGroups, userId }: SettingsFormProps) {
+export function SettingsForm({
+  authUser,
+  userGroups: initialGroups,
+  userId,
+  initialDisplayName,
+  initialPhoneNumber,
+}: SettingsFormProps) {
   const { toast } = useToast();
   const router = useRouter();
   const supabase = createClient();
   
-  const [name, setName] = React.useState(authUser.user_metadata.full_name || '');
+  const [name, setName] = React.useState(initialDisplayName || authUser.user_metadata.full_name || '');
+  const [phoneNumber, setPhoneNumber] = React.useState(
+    initialPhoneNumber || (authUser.user_metadata?.phone_number as string | undefined) || authUser.phone || ''
+  );
   const [userGroups, setUserGroups] = React.useState(initialGroups);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isDeleting, setIsDeleting] = React.useState(false);
 
   const handleSaveChanges = async () => {
     setIsSaving(true);
+    const normalizedPhone = normalizePhoneForStorage(phoneNumber);
     const { error: authError } = await supabase.auth.updateUser({
-      data: { full_name: name }
+      data: {
+        full_name: name,
+        phone_number: normalizedPhone,
+      }
     });
     
-    // Also update the user display_name
+    // Also update the user display_name and phone_number
     const { error: userError } = await supabase
         .from('users')
-        .update({ display_name: name })
+        .update({
+          display_name: name,
+          phone_number: normalizedPhone,
+        })
         .eq('auth_id', authUser.id);
 
     setIsSaving(false);
@@ -57,9 +76,10 @@ export function SettingsForm({ authUser, userGroups: initialGroups, userId }: Se
         description: authError?.message || userError?.message,
       });
     } else {
+      if (normalizedPhone) setPhoneNumber(normalizedPhone);
       toast({
         title: "Changes Saved",
-        description: "Your profile has been updated.",
+        description: "Your profile and WhatsApp number have been updated.",
       });
       router.refresh(); // Refresh to show changes in header
     }
@@ -148,12 +168,30 @@ export function SettingsForm({ authUser, userGroups: initialGroups, userId }: Se
       <Card>
         <CardHeader>
           <CardTitle>Your Profile</CardTitle>
-          <CardDescription>You can update your name here.</CardDescription>
+          <CardDescription>Update your name and WhatsApp number for direct group reminders.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {!initialPhoneNumber && !phoneNumber.trim() && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-50 p-3 text-xs text-amber-900">
+              <strong>Register your WhatsApp number:</strong> You haven&apos;t registered a phone number yet. Add it below so direct WhatsApp reminders work seamlessly.
+            </div>
+          )}
           <div className="space-y-2">
             <Label htmlFor="name">Full Name</Label>
             <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="phone-number">WhatsApp / Phone Number</Label>
+            <Input
+              id="phone-number"
+              type="tel"
+              placeholder="e.g. +2348012345678 or 08012345678"
+              value={phoneNumber}
+              onChange={(e) => setPhoneNumber(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              Used for direct WhatsApp payment reminders (automatically formatted with country code).
+            </p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="email">Email</Label>

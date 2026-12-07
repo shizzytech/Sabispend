@@ -10,9 +10,46 @@ import { getCurrentUser, requireAuthUser } from '@/lib/auth/require-user';
 import { isGroupAdmin } from '@/lib/auth/group-admin';
 import { getSplitPaidAmount, getSplitRemainingAmount, normalizeFundingType } from '@/lib/expenses/calculations';
 import { computeRoundDates, type RotationalFrequency } from '@/lib/rotational/schedule';
+import { normalizePhoneForStorage } from '@/lib/phone';
 import { createServerClient } from '@supabase/ssr';
 
 const MAX_GROUP_MEMBERS = 100;
+
+export async function registerMyPhoneNumber(phoneNumber: string, groupId?: string) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join a group first.' };
+    }
+
+    const normalizedPhone = normalizePhoneForStorage(phoneNumber);
+    if (!normalizedPhone || normalizedPhone.replace(/\D/g, '').length < 7) {
+        return { error: 'Please enter a valid WhatsApp phone number.' };
+    }
+
+    const { error } = await supabase
+        .from('users')
+        .update({ phone_number: normalizedPhone })
+        .eq('id', currentUser.id);
+
+    if (error) {
+        console.error('Error registering WhatsApp phone number:', error);
+        return { error: 'Could not save your WhatsApp number. Please try from Profile Settings.' };
+    }
+
+    const { data: { user: authUser } } = await supabase.auth.getUser();
+    if (authUser) {
+        await supabase.auth.updateUser({
+            data: { phone_number: normalizedPhone },
+        });
+    }
+
+    if (groupId) {
+        revalidatePath(`/groups/${groupId}`);
+    }
+    revalidatePath('/settings');
+    return { success: true, phoneNumber: normalizedPhone };
+}
 
 export async function logout() {
   const supabase = createClient();
@@ -174,12 +211,20 @@ export async function inviteMember(formData: FormData) {
         return { error: 'Group not found.' };
     }
 
+    const normalizedPhone = normalizePhoneForStorage(phone);
     const phoneHash = crypto.createHash('sha256').update(phone).digest('hex');
     let { data: user } = await supabase
         .from('users')
-        .select('id, display_name')
+        .select('id, display_name, phone_number')
         .eq('phone_hash', phoneHash)
         .maybeSingle();
+
+    if (user && !user.phone_number && normalizedPhone) {
+        await supabase
+            .from('users')
+            .update({ phone_number: normalizedPhone })
+            .eq('id', user.id);
+    }
 
     if (!user) {
         // RLS policy likely forbids authenticated users from creating user profiles.
@@ -199,8 +244,8 @@ export async function inviteMember(formData: FormData) {
 
         const { data: newUser, error: newUserError } = await anonSupabase
             .from('users')
-            .insert({ phone_hash: phoneHash, display_name: name })
-            .select('id, display_name')
+            .insert({ phone_hash: phoneHash, display_name: name, phone_number: normalizedPhone })
+            .select('id, display_name, phone_number')
             .single();
 
         if (newUserError || !newUser) {
@@ -304,18 +349,26 @@ export async function joinGroup(values: { phoneNumber: string, token: string }) 
         return { error: 'This group has reached the maximum number of members.' };
     }
 
+    const normalizedJoinPhone = normalizePhoneForStorage(values.phoneNumber);
     const phoneHash = crypto.createHash('sha256').update(values.phoneNumber).digest('hex');
     let { data: user } = await supabase
         .from('users')
-        .select('id')
+        .select('id, phone_number')
         .eq('phone_hash', phoneHash)
         .maybeSingle();
     
+    if (user && !user.phone_number && normalizedJoinPhone) {
+        await supabase
+            .from('users')
+            .update({ phone_number: normalizedJoinPhone })
+            .eq('id', user.id);
+    }
+
     if (!user) {
         const { data: newUser, error: userError } = await supabase
             .from('users')
-            .insert({ phone_hash: phoneHash })
-            .select('id')
+            .insert({ phone_hash: phoneHash, phone_number: normalizedJoinPhone })
+            .select('id, phone_number')
             .single();
         
         if (userError || !newUser) {

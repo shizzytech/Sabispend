@@ -36,6 +36,7 @@ type User = {
   id: string;
   display_name: string | null;
   avatar_url: string | null;
+  phone_number?: string | null;
 };
 
 type ExpenseSplit = {
@@ -123,12 +124,37 @@ export default async function GroupPage({
     notFound();
   }
 
-  const { data: membersData } = await supabase
-    .from("group_members")
-    .select(`users (id, display_name, avatar_url)`)
-    .eq("group_id", params.groupId);
+  const [{ data: membersData }, { data: directInvitesData }] = await Promise.all([
+    supabase
+      .from("group_members")
+      .select(`users (id, display_name, avatar_url, phone_number)`)
+      .eq("group_id", params.groupId),
+    supabase
+      .from("invites")
+      .select("target_user_id, invited_phone_number")
+      .eq("group_id", params.groupId)
+      .not("target_user_id", "is", null),
+  ]);
 
-  const members: User[] = (membersData?.map((m) => m.users as unknown as User).filter(Boolean)) ?? [];
+  const invitePhoneByUserId = new Map<string, string>();
+  (directInvitesData || []).forEach((inv) => {
+    if (inv.target_user_id && inv.invited_phone_number && !invitePhoneByUserId.has(inv.target_user_id)) {
+      invitePhoneByUserId.set(inv.target_user_id, inv.invited_phone_number);
+    }
+  });
+
+  const members: User[] = (
+    membersData
+      ?.map((m): User | null => {
+        const u = m.users as unknown as User | null;
+        if (!u) return null;
+        return {
+          ...u,
+          phone_number: u.phone_number || invitePhoneByUserId.get(u.id) || null,
+        };
+      })
+      .filter((u): u is User => u !== null) ?? []
+  );
   const userMap = new Map(members.map((p) => [p.id, p]));
 
   const { data: rotationalCycleData } = await supabase
@@ -348,6 +374,7 @@ export default async function GroupPage({
               groupId={groupData.id}
               groupName={groupData.name}
               currentUserId={currentUser.id}
+              senderPhoneNumber={currentUser.phone_number}
               isAdmin={isOwner}
               members={members}
               cycle={rotationalCycle}
@@ -772,6 +799,8 @@ export default async function GroupPage({
                                                       recipient={member}
                                                       expense={expense}
                                                       groupName={groupData.name}
+                                                      groupId={groupData.id}
+                                                      senderPhoneNumber={currentUser.phone_number}
                                                       remainingAmount={remainingAmount}
                                                       amountPaid={paidAmount}
                                                       totalShareAmount={Number(split.amount)}
@@ -861,6 +890,8 @@ export default async function GroupPage({
                                                     recipient={member}
                                                     expense={expense}
                                                     groupName={groupData.name}
+                                                    groupId={groupData.id}
+                                                    senderPhoneNumber={currentUser.phone_number}
                                                     remainingAmount={remainingAmount}
                                                     amountPaid={paidAmount}
                                                     totalShareAmount={Number(split.amount)}

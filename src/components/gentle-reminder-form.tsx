@@ -1,12 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useTransition } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { sendReminder, type SendReminderInput } from '@/ai/flows/gentle-reminders';
+import { registerMyPhoneNumber } from '@/app/actions';
+import { buildWhatsAppUrl } from '@/lib/phone';
 
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Form,
   FormControl,
@@ -20,7 +26,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
-import { Copy, Loader2, Send } from 'lucide-react';
+import { AlertCircle, Copy, Loader2, Phone, Send } from 'lucide-react';
 
 const FormSchema = z.object({
   tone: z.enum(['friendly', 'neutral', 'very-gentle', 'church', 'housemates', 'event', 'follow-up', 'last-soft-nudge'], {
@@ -29,7 +35,7 @@ const FormSchema = z.object({
 });
 
 type GentleReminderFormProps = {
-  recipient: { id: string; display_name: string | null };
+  recipient: { id: string; display_name: string | null; phone_number?: string | null };
   expense: {
     title?: string | null;
     description: string;
@@ -42,6 +48,8 @@ type GentleReminderFormProps = {
     }[];
   };
   groupName: string;
+  groupId?: string;
+  senderPhoneNumber?: string | null;
   remainingAmount?: number;
   amountPaid?: number;
   totalShareAmount?: number;
@@ -51,12 +59,18 @@ export default function GentleReminderForm({
   recipient,
   expense,
   groupName,
+  groupId,
+  senderPhoneNumber,
   remainingAmount,
   amountPaid,
   totalShareAmount,
 }: GentleReminderFormProps) {
+  const router = useRouter();
   const [generatedMessage, setGeneratedMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [registeredSenderPhone, setRegisteredSenderPhone] = useState(senderPhoneNumber || '');
+  const [phoneDraft, setPhoneDraft] = useState('');
+  const [isSavingPhone, startSavingPhone] = useTransition();
   const { toast } = useToast();
 
   const matchedSplit = expense.expense_splits.find((s) => s.user_id === recipient.id);
@@ -123,16 +137,47 @@ export default function GentleReminderForm({
     }
   };
 
+  const handleSaveSenderPhone = () => {
+    startSavingPhone(async () => {
+      const res = await registerMyPhoneNumber(phoneDraft, groupId);
+      if (res.error) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not register number',
+          description: res.error,
+        });
+      } else if (res.phoneNumber) {
+        setRegisteredSenderPhone(res.phoneNumber);
+        setPhoneDraft('');
+        toast({
+          title: 'WhatsApp Number Saved',
+          description: `Registered ${res.phoneNumber} to your profile.`,
+        });
+        router.refresh();
+      }
+    });
+  };
+
   const handleSend = (channel: 'WhatsApp' | 'SabiSpend') => {
     if (channel === 'WhatsApp') {
-      const url = `https://wa.me/?text=${encodeURIComponent(generatedMessage)}`;
+      if (!registeredSenderPhone) {
+        toast({
+          variant: 'destructive',
+          title: 'Register your WhatsApp number first',
+          description: 'Save your WhatsApp number above (or in Profile Settings) before sending reminders.',
+        });
+        return;
+      }
+      const url = buildWhatsAppUrl(recipient.phone_number, generatedMessage);
       window.open(url, '_blank', 'noopener,noreferrer');
     }
     toast({
       title: 'Reminder Ready',
       description:
         channel === 'WhatsApp'
-          ? `Opened WhatsApp with your reminder for ${recipient.display_name || 'member'}.`
+          ? recipient.phone_number
+            ? `Opened WhatsApp chat directly for ${recipient.display_name || 'member'} (${recipient.phone_number}).`
+            : `Opened WhatsApp with your reminder for ${recipient.display_name || 'member'}.`
           : `Reminder logged for ${recipient.display_name || 'member'} via ${channel}.`,
     });
   };
@@ -148,10 +193,58 @@ export default function GentleReminderForm({
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {!registeredSenderPhone && (
+              <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
+                  Register Your WhatsApp Number First
+                </p>
+                <p>
+                  You didn&apos;t register a WhatsApp number during signup. Add it once below (or in{' '}
+                  <Link href="/settings" className="underline font-medium">
+                    Profile Settings
+                  </Link>
+                  ) to send direct WhatsApp reminders.
+                </p>
+                <div className="flex gap-2">
+                  <Input
+                    type="tel"
+                    placeholder="e.g. +2348012345678 or 08012345678"
+                    value={phoneDraft}
+                    onChange={(e) => setPhoneDraft(e.target.value)}
+                    className="h-8 bg-background text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 text-xs whitespace-nowrap"
+                    disabled={isSavingPhone || !phoneDraft.trim()}
+                    onClick={handleSaveSenderPhone}
+                  >
+                    {isSavingPhone ? (
+                      <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                    ) : (
+                      <Phone className="h-3.5 w-3.5 mr-1" />
+                    )}
+                    Save Number
+                  </Button>
+                </div>
+              </div>
+            )}
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
                 <div className="text-sm p-4 bg-accent/10 rounded-lg border space-y-1">
                   <p><strong>To:</strong> {recipient.display_name || 'Member'}</p>
+                  <p>
+                    <strong>WhatsApp:</strong>{' '}
+                    {recipient.phone_number ? (
+                      <span>{recipient.phone_number}</span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">
+                        No phone saved on member profile (opens WhatsApp selector)
+                      </span>
+                    )}
+                  </p>
                   <p>
                     <strong>{resolvedPaid > 0 ? 'Remaining Balance:' : 'Amount:'}</strong>{' '}
                     ₦{resolvedRemaining.toLocaleString()}
@@ -283,8 +376,13 @@ export default function GentleReminderForm({
                 <Button type="button" onClick={handleCopy} variant="outline">
                   <Copy className="mr-2 h-4 w-4" /> Copy Message
                 </Button>
-                <Button type="button" onClick={() => handleSend('WhatsApp')}>
-                  <Send className="mr-2 h-4 w-4" /> Send via WhatsApp
+                <Button
+                  type="button"
+                  onClick={() => handleSend('WhatsApp')}
+                  disabled={!registeredSenderPhone}
+                >
+                  <Send className="mr-2 h-4 w-4" />
+                  {recipient.phone_number ? 'Send to WhatsApp' : 'Open WhatsApp'}
                 </Button>
               </div>
             </CardContent>

@@ -19,6 +19,7 @@ export default function AuthFormContent() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(callbackError || '');
@@ -58,6 +59,7 @@ export default function AuthFormContent() {
         emailRedirectTo: `${location.origin}/auth/callback`,
         data: {
           full_name: fullName,
+          phone_number: phoneNumber.trim() || undefined,
         },
       },
     });
@@ -182,6 +184,20 @@ export default function AuthFormContent() {
           required
           disabled={loading}
         />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="phone-number">WhatsApp / Phone Number</Label>
+        <Input 
+          id="phone-number" 
+          type="tel" 
+          placeholder="e.g. +2348012345678 or 08012345678" 
+          value={phoneNumber}
+          onChange={e => setPhoneNumber(e.target.value)}
+          disabled={loading}
+        />
+        <p className="text-xs text-muted-foreground">
+          Used for sending &amp; receiving direct WhatsApp reminders. If skipped, you can add it later in Settings.
+        </p>
       </div>
       <div className="space-y-2">
         <Label htmlFor="email">Email</Label>

@@ -36,6 +36,7 @@ Canonical record for every person in the system—both authenticated users and g
 | `id` | `uuid` | `PRIMARY KEY`, `DEFAULT gen_random_uuid()` | **Canonical App-Level ID.** Referenced by `groups`, `group_members`, `invites`, `expenses`, and `expense_splits`. |
 | `auth_id` | `uuid` | `REFERENCES auth.users(id)`, `UNIQUE` | **Nullable.** Links to `auth.users(id)` for authenticated users; `null` for guest identities. |
 | `phone_hash` | `text` | `UNIQUE`, `NOT NULL` | Deterministic SHA-256 hash of the phone number (or `sha256(auth_id)` fallback for email/OAuth signups without a phone). |
+| `phone_number` | `text` | | Normalized WhatsApp / phone number (`+234...`) collected during signup, profile settings, or invite flows for direct WhatsApp reminders. |
 | `display_name` | `text` | | User's display name (from profile metadata, invite form, or settings). |
 | `avatar_url` | `text` | | URL for the user's profile picture. |
 | `created_at` | `timestamptz` | `DEFAULT now()` | Timestamp when the user record was created. |
