@@ -47,6 +47,7 @@ const formSchema = z.object({
   }),
   customCategory: z.string().optional(),
   contributionAmount: z.coerce.number().optional(),
+  commitmentDepositAmount: z.coerce.number().min(0).optional(),
   frequency: z.enum(["daily", "weekly", "biweekly", "twice_monthly", "monthly", "quarterly", "custom"]).optional(),
   customIntervalDays: z.coerce.number().optional(),
   startDate: z.string().optional(),
@@ -145,6 +146,7 @@ export function CreateGroupForm() {
       payoutDay: 7,
       payoutOffsetDays: 2,
       requireFullCollection: true,
+      commitmentDepositAmount: 0,
     },
   });
 
@@ -153,6 +155,7 @@ export function CreateGroupForm() {
   const frequency = form.watch("frequency");
   const customIntervalDays = form.watch("customIntervalDays");
   const contributionAmount = form.watch("contributionAmount") || 0;
+  const commitmentDepositAmount = form.watch("commitmentDepositAmount") || 0;
   const targetMembers = form.watch("targetMembers") || 0;
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
@@ -514,6 +517,33 @@ export function CreateGroupForm() {
 
                 <FormField
                   control={form.control}
+                  name="commitmentDepositAmount"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Commitment Deposit (₦) (Optional Security Buffer)</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          min={0}
+                          placeholder="e.g. 5000 (leave 0 for no deposit)"
+                          {...field}
+                          onChange={(e) =>
+                            field.onChange(
+                              e.target.value === "" ? "" : parseFloat(e.target.value)
+                            )
+                          }
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        Separate refundable security buffer held before activation to cover partial default risk. Returned when all obligations finish.
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
                   name="requireFullCollection"
                   render={({ field }) => (
                     <FormItem>
@@ -556,6 +586,18 @@ export function CreateGroupForm() {
                           ₦{(contributionAmount * targetMembers).toLocaleString()}
                         </strong>
                       </span>
+                      {commitmentDepositAmount > 0 && (
+                        <span>
+                          Initial Payment / Member:{' '}
+                          <strong>
+                            ₦{(contributionAmount + commitmentDepositAmount).toLocaleString()}
+                          </strong>{' '}
+                          <span className="text-muted-foreground">
+                            (₦{contributionAmount.toLocaleString()} + ₦
+                            {commitmentDepositAmount.toLocaleString()} deposit)
+                          </span>
+                        </span>
+                      )}
                       <span>
                         Cycle Duration:{' '}
                         <strong>

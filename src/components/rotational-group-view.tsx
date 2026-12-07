@@ -43,24 +43,32 @@ import {
   Loader2,
   Lock,
   Play,
+  RotateCcw,
   Save,
   Send,
+  ShieldCheck,
   Shuffle,
+  UserCheck,
   UserCog,
   UserPlus,
   X,
 } from 'lucide-react';
 import {
+  applyCommitmentDepositToDefault,
   changeActiveRotationalOrder,
   closeRotationalCycle,
   confirmRotationalSlot,
+  nominateRotationalGuarantor,
   payoutRotationalRound,
+  recordCommitmentDeposit,
   recordRotationalContribution,
+  refundCommitmentDeposits,
   replaceRotationalMember,
   reviewRotationalPaymentClaim,
   saveRotationalOrder,
   startRotationalCycle,
   submitRotationalPaymentClaim,
+  verifyGuarantorManually,
 } from '@/app/actions';
 import {
   computeRoundDates,
@@ -85,6 +93,7 @@ export type RotationalCycle = {
   group_id: string;
   description?: string | null;
   contribution_amount: number;
+  commitment_deposit_amount?: number | null;
   frequency: RotationalFrequency;
   custom_interval_days?: number | null;
   start_date: string;
@@ -106,6 +115,27 @@ export type RotationalSlot = {
   collected_at: string | null;
   confirmed?: boolean | null;
   confirmed_at?: string | null;
+  deposit_expected?: number | null;
+  deposit_paid?: number | null;
+  deposit_applied?: number | null;
+  deposit_refunded?: number | null;
+  deposit_status?:
+    | 'not_required'
+    | 'pending'
+    | 'submitted'
+    | 'held'
+    | 'partially_applied'
+    | 'applied_to_default'
+    | 'refunded'
+    | null;
+  deposit_reference?: string | null;
+  deposit_refunded_at?: string | null;
+  guarantor_name?: string | null;
+  guarantor_contact?: string | null;
+  guarantor_status?: 'none' | 'pending_confirmation' | 'confirmed' | 'declined' | null;
+  guarantor_terms_accepted?: boolean | null;
+  guarantor_confirmed_at?: string | null;
+  guarantor_token?: string | null;
 };
 
 export type RotationalRound = {
@@ -1036,6 +1066,366 @@ function ReplaceMemberDialog({
   );
 }
 
+function GuarantorDialog({
+  groupId,
+  groupName,
+  slot,
+  memberName,
+  isSelf,
+  isAdmin,
+  triggerLabel,
+}: {
+  groupId: string;
+  groupName: string;
+  slot: RotationalSlot;
+  memberName: string;
+  isSelf: boolean;
+  isAdmin: boolean;
+  triggerLabel?: string;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [guarantorName, setGuarantorName] = React.useState(slot.guarantor_name || '');
+  const [guarantorContact, setGuarantorContact] = React.useState(slot.guarantor_contact || '');
+  const [isPending, startTransition] = React.useTransition();
+
+  React.useEffect(() => {
+    setGuarantorName(slot.guarantor_name || '');
+    setGuarantorContact(slot.guarantor_contact || '');
+  }, [slot.guarantor_name, slot.guarantor_contact, open]);
+
+  const canEdit = isSelf || isAdmin;
+  const hasGuarantor = Boolean(slot.guarantor_name && slot.guarantor_status !== 'none');
+  const confirmUrl =
+    slot.guarantor_token && typeof window !== 'undefined'
+      ? `${window.location.origin}/guarantor/${slot.guarantor_token}`
+      : slot.guarantor_token
+      ? `/guarantor/${slot.guarantor_token}`
+      : '';
+
+  const handleNominate = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await nominateRotationalGuarantor({
+        groupId,
+        slotId: slot.id,
+        guarantorName,
+        guarantorContact,
+      });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Could not save guarantor', description: res.error });
+      } else {
+        toast({
+          title: 'Guarantor Nominated',
+          description: 'Share the confirmation link so the guarantor can review and accept the terms.',
+        });
+        router.refresh();
+      }
+    });
+  };
+
+  const handleAdminVerify = (decision: 'confirm' | 'decline' | 'remove') => {
+    startTransition(async () => {
+      const res = await verifyGuarantorManually({ groupId, slotId: slot.id, decision });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Action failed', description: res.error });
+      } else {
+        toast({
+          title:
+            decision === 'remove'
+              ? 'Guarantor Removed'
+              : decision === 'confirm'
+              ? 'Guarantor Confirmed'
+              : 'Guarantor Declined',
+        });
+        if (decision === 'remove') setOpen(false);
+        router.refresh();
+      }
+    });
+  };
+
+  const handleCopyLink = async () => {
+    if (!confirmUrl) return;
+    try {
+      await navigator.clipboard.writeText(confirmUrl);
+      toast({ title: 'Link Copied', description: 'Share this link with the guarantor.' });
+    } catch {
+      toast({ variant: 'destructive', title: 'Copy failed' });
+    }
+  };
+
+  const waInviteMessage = `Hello ${
+    slot.guarantor_name || guarantorName
+  }, ${memberName} nominated you as an optional guarantor for Position #${
+    slot.slot_order
+  } in "${groupName}" on SabiSpend. Review & confirm the documented terms here: ${confirmUrl}`;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs">
+          <UserCheck className="h-3.5 w-3.5 mr-1" />
+          {triggerLabel || (hasGuarantor ? 'Guarantor' : 'Add Guarantor')}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Optional Guarantor — {isSelf ? 'You' : memberName}</DialogTitle>
+          <DialogDescription>
+            Optional trust safeguard for Position #{slot.slot_order}. Everyone in the group can see
+            confirmed guarantor records.
+          </DialogDescription>
+        </DialogHeader>
+
+        {hasGuarantor && (
+          <div className="rounded-lg border bg-muted/20 p-3 text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold">Recorded Guarantor Details</span>
+              <Badge
+                variant={
+                  slot.guarantor_status === 'confirmed'
+                    ? 'outline'
+                    : slot.guarantor_status === 'declined'
+                    ? 'destructive'
+                    : 'secondary'
+                }
+                className={
+                  slot.guarantor_status === 'confirmed' ? 'text-primary border-primary/30' : ''
+                }
+              >
+                {slot.guarantor_status === 'confirmed'
+                  ? 'Confirmed'
+                  : slot.guarantor_status === 'declined'
+                  ? 'Declined'
+                  : 'Pending Confirmation'}
+              </Badge>
+            </div>
+            <p>
+              <strong>Member:</strong> {memberName}
+            </p>
+            <p>
+              <strong>Guarantor:</strong> {slot.guarantor_name}
+            </p>
+            <p>
+              <strong>Contact:</strong> {slot.guarantor_contact}
+            </p>
+            <p>
+              <strong>Date of Agreement:</strong>{' '}
+              {slot.guarantor_confirmed_at
+                ? new Date(slot.guarantor_confirmed_at).toLocaleDateString()
+                : 'Awaiting confirmation'}
+            </p>
+
+            {slot.guarantor_token && slot.guarantor_status === 'pending_confirmation' && (
+              <div className="pt-2 border-t space-y-2">
+                <p className="text-muted-foreground">
+                  Send this confirmation link directly to {slot.guarantor_name}:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={handleCopyLink}>
+                    <Copy className="h-3 w-3 mr-1" />
+                    Copy Confirmation Link
+                  </Button>
+                  <Button asChild size="sm" className="h-7 text-xs">
+                    <a
+                      href={buildWhatsAppUrl(slot.guarantor_contact, waInviteMessage)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <Send className="h-3 w-3 mr-1" />
+                      Send on WhatsApp
+                    </a>
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {isAdmin && (
+              <div className="pt-2 border-t flex flex-wrap gap-1.5">
+                {slot.guarantor_status !== 'confirmed' && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    disabled={isPending}
+                    onClick={() => handleAdminVerify('confirm')}
+                  >
+                    Mark Confirmed
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-xs text-destructive"
+                  disabled={isPending}
+                  onClick={() => handleAdminVerify('remove')}
+                >
+                  Remove
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {canEdit && (
+          <form onSubmit={handleNominate} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="guarantor-name">Guarantor&apos;s Full Name</Label>
+              <Input
+                id="guarantor-name"
+                placeholder="e.g. Mrs. Bisi Adeyemi"
+                value={guarantorName}
+                onChange={(e) => setGuarantorName(e.target.value)}
+                required
+                minLength={2}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="guarantor-contact">Guarantor&apos;s WhatsApp / Phone or Email</Label>
+              <Input
+                id="guarantor-contact"
+                placeholder="e.g. +2348012345678 or bisi@example.com"
+                value={guarantorContact}
+                onChange={(e) => setGuarantorContact(e.target.value)}
+                required
+                minLength={5}
+              />
+            </div>
+            <p className="text-[11px] text-muted-foreground rounded bg-amber-50 border border-amber-500/30 p-2 text-amber-950">
+              Note: Digital confirmation alone does not automatically create an enforceable
+              financial guarantee. Agree clear legal terms and group enforcement steps where needed.
+            </p>
+            <DialogFooter>
+              <Button type="submit" size="sm" disabled={isPending}>
+                {isPending && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+                {hasGuarantor ? 'Update & Regenerate Link' : 'Nominate Optional Guarantor'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ApplyDepositDefaultDialog({
+  groupId,
+  slot,
+  memberName,
+  availableDeposit,
+  unpaidContribs,
+  rounds,
+  frequencyNoun,
+}: {
+  groupId: string;
+  slot: RotationalSlot;
+  memberName: string;
+  availableDeposit: number;
+  unpaidContribs: RotationalContribution[];
+  rounds: RotationalRound[];
+  frequencyNoun: string;
+}) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [contributionId, setContributionId] = React.useState(unpaidContribs[0]?.id || '');
+  const [reason, setReason] = React.useState('');
+  const [isPending, startTransition] = React.useTransition();
+
+  React.useEffect(() => {
+    if (open && unpaidContribs.length > 0) {
+      setContributionId(unpaidContribs[0].id);
+    }
+  }, [open, unpaidContribs]);
+
+  const roundMap = new Map(rounds.map((r) => [r.id, r]));
+
+  const handleApply = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      const res = await applyCommitmentDepositToDefault({
+        groupId,
+        slotId: slot.id,
+        contributionId,
+        reason,
+      });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Action failed', description: res.error });
+      } else {
+        toast({
+          title: 'Deposit Applied to Default',
+          description: `Applied ₦${Number(res.appliedAmount || 0).toLocaleString()} from ${memberName}'s commitment deposit.`,
+        });
+        setReason('');
+        setOpen(false);
+        router.refresh();
+      }
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs">
+          Apply to Default
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Apply Commitment Deposit — {memberName}</DialogTitle>
+          <DialogDescription>
+            Available security deposit: <strong>₦{availableDeposit.toLocaleString()}</strong>. Select
+            the overdue/unpaid round obligation to offset. This creates an audited recovery entry
+            and keeps the round ledger transparent.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleApply} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label>Unpaid Contribution Round</Label>
+            <Select value={contributionId} onValueChange={setContributionId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Select round obligation" />
+              </SelectTrigger>
+              <SelectContent>
+                {unpaidContribs.map((c) => {
+                  const r = roundMap.get(c.round_id);
+                  const rem = Math.max(0, Number(c.amount_due) - Number(c.amount_paid || 0));
+                  return (
+                    <SelectItem key={c.id} value={c.id}>
+                      {frequencyNoun} {r?.round_number ?? '?'} — ₦{rem.toLocaleString()} remaining
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="default-reason">Default Recovery Note (Optional)</Label>
+            <Input
+              id="default-reason"
+              placeholder="e.g. Missed Round 2 deadline after warning"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isPending || !contributionId}>
+              {isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+              Apply Deposit Buffer
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function deriveContributionObligation(
   contrib: RotationalContribution,
   pendingClaims: RotationalPaymentClaim[],
@@ -1274,8 +1664,11 @@ export function RotationalGroupView({
   const [isConfirming, startConfirmTransition] = React.useTransition();
   const [isStarting, startCycleTransition] = React.useTransition();
   const [isClosingCycle, startCloseTransition] = React.useTransition();
+  const [isDepositPending, startDepositTransition] = React.useTransition();
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
   const [agreedToObligation, setAgreedToObligation] = React.useState(false);
+
+  const depositExpectedAmount = Math.max(0, Number(cycle.commitment_deposit_amount || 0));
 
   const memberMap = React.useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -1390,6 +1783,50 @@ export function RotationalGroupView({
     });
   };
 
+  const handleDepositAction = (
+    slotId: string,
+    mode: 'submit' | 'verify_held',
+    amount?: number
+  ) => {
+    startDepositTransition(async () => {
+      const res = await recordCommitmentDeposit({
+        groupId,
+        slotId,
+        mode,
+        amount,
+      });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Deposit update failed', description: res.error });
+      } else {
+        toast({
+          title: mode === 'submit' ? 'Deposit Confirmation Submitted' : 'Commitment Deposit Verified',
+          description:
+            mode === 'submit'
+              ? 'Your commitment deposit submission is awaiting Admin verification.'
+              : 'Commitment deposit marked as Held in group security buffer.',
+        });
+        router.refresh();
+      }
+    });
+  };
+
+  const handleRefundDeposits = (slotId?: string) => {
+    startDepositTransition(async () => {
+      const res = await refundCommitmentDeposits({ groupId, slotId });
+      if (res.error) {
+        toast({ variant: 'destructive', title: 'Could not return deposits', description: res.error });
+      } else {
+        toast({
+          title: 'Commitment Deposit Returned',
+          description: slotId
+            ? 'Returned held deposit to member.'
+            : `Returned held deposits for ${res.refundedCount} member(s).`,
+        });
+        router.refresh();
+      }
+    });
+  };
+
   // Draft Setup View (Steps 2, 3 & 4)
   if (cycle.status === 'draft') {
     const memberCount = members.length;
@@ -1402,6 +1839,16 @@ export function RotationalGroupView({
     const orderSaved = slots.length === memberCount && savedOrderString === currentOrderString;
     const confirmedCount = slots.filter((s) => s.confirmed).length;
     const allConfirmed = orderSaved && slots.length >= requiredMembers && confirmedCount === slots.length;
+    const depositsHeldCount =
+      depositExpectedAmount > 0
+        ? slots.filter(
+            (s) =>
+              s.deposit_status === 'held' &&
+              Number(s.deposit_paid || 0) >= depositExpectedAmount - 0.01
+          ).length
+        : slots.length;
+    const allDepositsHeld =
+      depositExpectedAmount <= 0 || (slots.length > 0 && depositsHeldCount === slots.length);
     const mySlot = slots.find((s) => s.user_id === currentUserId);
     const myProjectedDates = mySlot
       ? computeRoundDates({
@@ -1562,14 +2009,46 @@ export function RotationalGroupView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {orderSaved && slot && (
-                        <Badge
-                          variant={slot.confirmed ? 'outline' : 'secondary'}
-                          className={slot.confirmed ? 'text-primary border-primary/30' : ''}
-                        >
-                          {slot.confirmed ? 'Confirmed' : 'Awaiting Confirmation'}
-                        </Badge>
+                        <>
+                          <Badge
+                            variant={slot.confirmed ? 'outline' : 'secondary'}
+                            className={slot.confirmed ? 'text-primary border-primary/30' : ''}
+                          >
+                            {slot.confirmed ? 'Confirmed' : 'Awaiting Confirmation'}
+                          </Badge>
+                          {slot.guarantor_name && slot.guarantor_status !== 'none' && (
+                            <Badge
+                              variant="outline"
+                              className={
+                                slot.guarantor_status === 'confirmed'
+                                  ? 'text-primary border-primary/30'
+                                  : slot.guarantor_status === 'declined'
+                                  ? 'text-destructive border-destructive/40'
+                                  : 'border-amber-500/40 text-amber-800'
+                              }
+                            >
+                              Guarantor: {slot.guarantor_name} (
+                              {slot.guarantor_status === 'confirmed'
+                                ? 'Confirmed'
+                                : slot.guarantor_status === 'declined'
+                                ? 'Declined'
+                                : 'Pending'}
+                              )
+                            </Badge>
+                          )}
+                          {(isAdmin || memberId === currentUserId) && (
+                            <GuarantorDialog
+                              groupId={groupId}
+                              groupName={groupName}
+                              slot={slot}
+                              memberName={member.display_name || 'Member'}
+                              isSelf={memberId === currentUserId}
+                              isAdmin={isAdmin}
+                            />
+                          )}
+                        </>
                       )}
                       {isAdmin && (
                         <>
@@ -1674,7 +2153,164 @@ export function RotationalGroupView({
                   {getDurationLabel(totalRoundsPreview, cycle.frequency, cycle.custom_interval_days)}
                 </strong>
               </div>
+              <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <UserCheck className="h-4 w-4 text-primary" />
+                Optional Member Guarantors
+              </CardTitle>
+              <CardDescription>
+                Optional documented guarantors nominated by members (especially helpful for early
+                collection positions). Digital confirmation records consent only and does not
+                replace enforceable legal agreements.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              {slots.filter((s) => s.guarantor_name && s.guarantor_status !== 'none').length === 0 ? (
+                <p className="text-muted-foreground">
+                  No optional guarantors nominated yet. Members or Admins can nominate a guarantor
+                  from any member row above.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {slots
+                    .filter((s) => s.guarantor_name && s.guarantor_status !== 'none')
+                    .map((slot) => {
+                      const member = memberMap.get(slot.user_id);
+                      if (!member) return null;
+                      return (
+                        <li
+                          key={slot.id}
+                          className="rounded border bg-muted/20 p-2.5 space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold">
+                              #{slot.slot_order} {member.id === currentUserId ? 'You' : member.display_name || 'Member'}
+                            </span>
+                            <Badge
+                              variant={
+                                slot.guarantor_status === 'confirmed'
+                                  ? 'outline'
+                                  : slot.guarantor_status === 'declined'
+                                  ? 'destructive'
+                                  : 'secondary'
+                              }
+                              className={
+                                slot.guarantor_status === 'confirmed'
+                                  ? 'text-primary border-primary/30'
+                                  : ''
+                              }
+                            >
+                              {slot.guarantor_status === 'confirmed'
+                                ? 'Confirmed'
+                                : slot.guarantor_status === 'declined'
+                                ? 'Declined'
+                                : 'Pending'}
+                            </Badge>
+                          </div>
+                          <p className="text-muted-foreground">
+                            Guarantor: <strong className="text-foreground">{slot.guarantor_name}</strong> ·{' '}
+                            {slot.guarantor_contact}
+                          </p>
+                          {slot.guarantor_confirmed_at && (
+                            <p className="text-muted-foreground">
+                              Agreement Date:{' '}
+                              {new Date(slot.guarantor_confirmed_at).toLocaleDateString()}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+
+          {depositExpectedAmount > 0 && (
+                <>
+                  <div>
+                    <span className="text-muted-foreground">Commitment Deposit (Buffer):</span>{' '}
+                    <strong>₦{depositExpectedAmount.toLocaleString()}</strong>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Initial Payment Required:</span>{' '}
+                    <strong className="text-primary">
+                      ₦{(contributionAmount + depositExpectedAmount).toLocaleString()}
+                    </strong>
+                  </div>
+                </>
+              )}
             </div>
+
+            {depositExpectedAmount > 0 && orderSaved && (
+              <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+                <div>
+                  <p className="font-semibold text-sm flex items-center gap-1.5">
+                    <ShieldCheck className="h-4 w-4 text-primary" />
+                    Commitment Deposit Security Check (₦{depositExpectedAmount.toLocaleString()}/member)
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Held separately from round contributions as limited partial security against defaults.
+                    Returned cleanly once all cycle obligations complete. ({depositsHeldCount}/{slots.length} held)
+                  </p>
+                </div>
+                <ul className="space-y-2 text-xs">
+                  {slots.map((s) => {
+                    const m = memberMap.get(s.user_id);
+                    const isSelf = s.user_id === currentUserId;
+                    const isHeld = s.deposit_status === 'held';
+                    const isSubmitted = s.deposit_status === 'submitted';
+                    return (
+                      <li
+                        key={s.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-3 py-2"
+                      >
+                        <span>
+                          <strong>#{s.slot_order}</strong> {isSelf ? 'You' : m?.display_name || 'Member'}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            variant={isHeld ? 'outline' : 'secondary'}
+                            className={isHeld ? 'text-primary border-primary/30' : ''}
+                          >
+                            {isHeld
+                              ? `Held (₦${Number(s.deposit_paid || depositExpectedAmount).toLocaleString()})`
+                              : isSubmitted
+                              ? 'Verification Pending'
+                              : 'Pending'}
+                          </Badge>
+                          {isSelf && !isHeld && !isSubmitted && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs"
+                              disabled={isDepositPending}
+                              onClick={() => handleDepositAction(s.id, 'submit')}
+                            >
+                              I Paid Deposit
+                            </Button>
+                          )}
+                          {isAdmin && !isHeld && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="h-7 text-xs"
+                              disabled={isDepositPending}
+                              onClick={() =>
+                                handleDepositAction(s.id, 'verify_held', depositExpectedAmount)
+                              }
+                            >
+                              Verify Held
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
 
             {orderSaved && mySlot && myProjectedDates && (
               <div className="rounded-lg border border-primary/25 bg-primary/5 p-4 space-y-2 text-sm">
@@ -1760,12 +2396,18 @@ export function RotationalGroupView({
                     ? 'Save the collection order above so members can confirm.'
                     : !allConfirmed
                     ? `Waiting for all members to confirm (${confirmedCount}/${slots.length} confirmed).`
-                    : 'All members have joined and confirmed. Ready to activate!'}
+                    : !allDepositsHeld
+                    ? `Verify all commitment deposits as held (${depositsHeldCount}/${slots.length} held) before starting.`
+                    : 'All members have joined, confirmed, and satisfied setup rules. Ready to activate!'}
                 </p>
                 <Button
                   onClick={handleStartCycle}
                   disabled={
-                    isStarting || memberCount < requiredMembers || !orderSaved || !allConfirmed
+                    isStarting ||
+                    memberCount < requiredMembers ||
+                    !orderSaved ||
+                    !allConfirmed ||
+                    !allDepositsHeld
                   }
                 >
                   {isStarting ? (
@@ -1975,6 +2617,21 @@ export function RotationalGroupView({
   const pendingCycleClaimsCount = paymentClaims.filter(
     (c) => c.status === 'verification_pending'
   ).length;
+  const totalDepositsPaid = slots.reduce((s, slot) => s + Number(slot.deposit_paid || 0), 0);
+  const totalDepositsApplied = slots.reduce((s, slot) => s + Number(slot.deposit_applied || 0), 0);
+  const totalDepositsRefunded = slots.reduce((s, slot) => s + Number(slot.deposit_refunded || 0), 0);
+  const totalDepositsAvailable = slots.reduce(
+    (s, slot) =>
+      s +
+      Math.max(
+        0,
+        Number(slot.deposit_paid || 0) -
+          Number(slot.deposit_applied || 0) -
+          Number(slot.deposit_refunded || 0)
+      ),
+    0
+  );
+
   const isEligibleForCompletion =
     cycle.status === 'active' &&
     allRoundsPaidOut &&
@@ -2018,17 +2675,41 @@ export function RotationalGroupView({
             <p className="text-xs text-muted-foreground">
               All {totalRounds} members have collected their payouts and 100% of contribution
               obligations have been fulfilled.
+              {depositExpectedAmount > 0 && totalDepositsAvailable > 0.01 && (
+                <> Return remaining held commitment deposits (₦{totalDepositsAvailable.toLocaleString()}) before closing.</>
+              )}
             </p>
           </div>
           {isAdmin && (
-            <Button size="sm" onClick={handleCloseCycle} disabled={isClosingCycle}>
-              {isClosingCycle ? (
-                <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-              ) : (
-                <Lock className="h-4 w-4 mr-1.5" />
+            <div className="flex flex-wrap items-center gap-2">
+              {depositExpectedAmount > 0 && totalDepositsAvailable > 0.01 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleRefundDeposits()}
+                  disabled={isDepositPending}
+                >
+                  {isDepositPending ? (
+                    <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-4 w-4 mr-1.5" />
+                  )}
+                  Return Held Deposits (₦{totalDepositsAvailable.toLocaleString()})
+                </Button>
               )}
-              Close Contribution Cycle
-            </Button>
+              <Button
+                size="sm"
+                onClick={handleCloseCycle}
+                disabled={isClosingCycle || (depositExpectedAmount > 0 && totalDepositsAvailable > 0.01)}
+              >
+                {isClosingCycle ? (
+                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                ) : (
+                  <Lock className="h-4 w-4 mr-1.5" />
+                )}
+                Close Contribution Cycle
+              </Button>
+            </div>
           )}
         </div>
       )}
@@ -2982,9 +3663,20 @@ export function RotationalGroupView({
                             Paid: ₦{totalContributed.toLocaleString()}
                             {totalRemaining > 0 && ` · Owed: ₦${totalRemaining.toLocaleString()}`}
                           </p>
+                          {slot.guarantor_name && slot.guarantor_status !== 'none' && (
+                            <p className="text-[11px] text-muted-foreground">
+                              Guarantor: {slot.guarantor_name} (
+                              {slot.guarantor_status === 'confirmed'
+                                ? 'Confirmed'
+                                : slot.guarantor_status === 'declined'
+                                ? 'Declined'
+                                : 'Pending'}
+                              )
+                            </p>
+                          )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {overdueInfo && overdueInfo.count > 0 && (
                           <Badge variant="destructive" className="text-xs">
                             {overdueInfo.count} Overdue
@@ -3012,6 +3704,16 @@ export function RotationalGroupView({
                           todayISO={todayISO}
                           onSelectRound={setSelectedRoundNumber}
                         />
+                        {(isSelf || isAdmin || (slot.guarantor_name && slot.guarantor_status !== 'none')) && (
+                          <GuarantorDialog
+                            groupId={groupId}
+                            groupName={groupName}
+                            slot={slot}
+                            memberName={member.display_name || 'Member'}
+                            isSelf={isSelf}
+                            isAdmin={isAdmin}
+                          />
+                        )}
                       </div>
                     </li>
                   );
@@ -3019,6 +3721,198 @@ export function RotationalGroupView({
               </ul>
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <UserCheck className="h-4 w-4 text-primary" />
+                Optional Member Guarantors
+              </CardTitle>
+              <CardDescription>
+                Optional documented guarantors nominated by members (especially helpful for early
+                collection positions). Digital confirmation records consent only and does not
+                replace enforceable legal agreements.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              {slots.filter((s) => s.guarantor_name && s.guarantor_status !== 'none').length === 0 ? (
+                <p className="text-muted-foreground">
+                  No optional guarantors nominated yet. Members or Admins can nominate a guarantor
+                  from any member row above.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {slots
+                    .filter((s) => s.guarantor_name && s.guarantor_status !== 'none')
+                    .map((slot) => {
+                      const member = memberMap.get(slot.user_id);
+                      if (!member) return null;
+                      return (
+                        <li
+                          key={slot.id}
+                          className="rounded border bg-muted/20 p-2.5 space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold">
+                              #{slot.slot_order} {member.id === currentUserId ? 'You' : member.display_name || 'Member'}
+                            </span>
+                            <Badge
+                              variant={
+                                slot.guarantor_status === 'confirmed'
+                                  ? 'outline'
+                                  : slot.guarantor_status === 'declined'
+                                  ? 'destructive'
+                                  : 'secondary'
+                              }
+                              className={
+                                slot.guarantor_status === 'confirmed'
+                                  ? 'text-primary border-primary/30'
+                                  : ''
+                              }
+                            >
+                              {slot.guarantor_status === 'confirmed'
+                                ? 'Confirmed'
+                                : slot.guarantor_status === 'declined'
+                                ? 'Declined'
+                                : 'Pending'}
+                            </Badge>
+                          </div>
+                          <p className="text-muted-foreground">
+                            Guarantor: <strong className="text-foreground">{slot.guarantor_name}</strong> ·{' '}
+                            {slot.guarantor_contact}
+                          </p>
+                          {slot.guarantor_confirmed_at && (
+                            <p className="text-muted-foreground">
+                              Agreement Date:{' '}
+                              {new Date(slot.guarantor_confirmed_at).toLocaleDateString()}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+
+          {depositExpectedAmount > 0 && (
+            <Card>
+              <CardHeader>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <ShieldCheck className="h-4 w-4 text-primary" />
+                    Commitment Deposit Vault
+                  </CardTitle>
+                  {isAdmin && totalDepositsAvailable > 0.01 && unpaidCycleContribs.length === 0 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isDepositPending}
+                      onClick={() => handleRefundDeposits()}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                      Return All
+                    </Button>
+                  )}
+                </div>
+                <CardDescription>
+                  ₦{depositExpectedAmount.toLocaleString()} held per member separately from round pools.
+                  Provides limited partial default protection — not a full multi-round guarantee.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                <div className="grid grid-cols-3 gap-2 rounded-md border bg-muted/20 p-2.5">
+                  <div>
+                    <p className="text-muted-foreground">Available Held</p>
+                    <p className="font-semibold text-sm text-primary">
+                      ₦{totalDepositsAvailable.toLocaleString()}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">Applied to Defaults</p>
+                    <p className="font-semibold text-sm">
+                      ₦{totalDepositsApplied.toLocaleString()}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">Returned</p>
+                    <p className="font-semibold text-sm">
+                      ₦{totalDepositsRefunded.toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+                <ul className="space-y-2">
+                  {slots.map((slot) => {
+                    const member = memberMap.get(slot.user_id);
+                    if (!member) return null;
+                    const paid = Number(slot.deposit_paid || 0);
+                    const applied = Number(slot.deposit_applied || 0);
+                    const refunded = Number(slot.deposit_refunded || 0);
+                    const available = Math.max(0, paid - applied - refunded);
+                    const memberOwed = remainingByUser.get(slot.user_id) || 0;
+                    const memberUnpaidContribs = contributions.filter(
+                      (c) =>
+                        c.user_id === slot.user_id &&
+                        Number(c.amount_paid || 0) < Number(c.amount_due || 0) - 0.01
+                    );
+                    const canApplyToDefault =
+                      isAdmin &&
+                      cycle.status === 'active' &&
+                      available > 0.01 &&
+                      memberUnpaidContribs.length > 0;
+                    const canReturnSingle =
+                      isAdmin && available > 0.01 && memberOwed <= 0.01;
+
+                    return (
+                      <li
+                        key={slot.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-2"
+                      >
+                        <div>
+                          <p className="font-medium text-sm">
+                            {member.id === currentUserId ? 'You' : member.display_name || 'Member'}
+                          </p>
+                          <p className="text-muted-foreground">
+                            Available: ₦{available.toLocaleString()} · Applied: ₦
+                            {applied.toLocaleString()} · Returned: ₦{refunded.toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline" className="capitalize">
+                            {(slot.deposit_status || 'pending').replace(/_/g, ' ')}
+                          </Badge>
+                          {canApplyToDefault && (
+                            <ApplyDepositDefaultDialog
+                              groupId={groupId}
+                              slot={slot}
+                              memberName={member.display_name || 'Member'}
+                              availableDeposit={available}
+                              unpaidContribs={memberUnpaidContribs}
+                              rounds={rounds}
+                              frequencyNoun={frequencyNoun}
+                            />
+                          )}
+                          {canReturnSingle && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              disabled={isDepositPending}
+                              onClick={() => handleRefundDeposits(slot.id)}
+                            >
+                              Return
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
         </div>
       </div>
     </div>

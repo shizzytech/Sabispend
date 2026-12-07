@@ -73,6 +73,7 @@ interface CreateGroupValues {
     payoutDay?: number;
     payoutOffsetDays?: number;
     requireFullCollection?: boolean;
+    commitmentDepositAmount?: number;
 }
 
 export async function createGroup(values: CreateGroupValues) {
@@ -164,6 +165,7 @@ export async function createGroup(values: CreateGroupValues) {
             payout_day: (freq === 'monthly' || freq === 'quarterly') ? (values.payoutDay || null) : null,
             payout_offset_days: values.payoutOffsetDays ?? 2,
             require_full_collection: values.requireFullCollection ?? true,
+            commitment_deposit_amount: Math.max(0, Number(values.commitmentDepositAmount || 0)),
             status: 'draft',
             current_round: 1,
             created_by: user.id,
@@ -318,6 +320,157 @@ export async function inviteMember(formData: FormData) {
     revalidatePath(`/groups/${groupId}/add-members`);
     return { success: true };
 }
+export async function nominateRotationalGuarantor(values: {
+    groupId: string;
+    slotId: string;
+    guarantorName: string;
+    guarantorContact: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join the group first.' };
+    }
+
+    if (!values.guarantorName || values.guarantorName.trim().length < 2) {
+        return { error: 'Enter the guarantor full name.' };
+    }
+    if (!values.guarantorContact || values.guarantorContact.trim().length < 5) {
+        return { error: 'Enter the guarantor phone/WhatsApp number or email.' };
+    }
+
+    const [{ data: slot }, isAdmin] = await Promise.all([
+        supabase
+            .from('rotational_slots')
+            .select('id, group_id, user_id')
+            .eq('id', values.slotId)
+            .single(),
+        isGroupAdmin(supabase, values.groupId, currentUser.id),
+    ]);
+
+    if (!slot || slot.group_id !== values.groupId) {
+        return { error: 'Member slot not found.' };
+    }
+    if (!isAdmin && slot.user_id !== currentUser.id) {
+        return { error: 'You can only nominate a guarantor for your own position.' };
+    }
+
+    const token = crypto.randomBytes(16).toString('hex');
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update({
+            guarantor_name: values.guarantorName.trim(),
+            guarantor_contact: values.guarantorContact.trim(),
+            guarantor_status: 'pending_confirmation',
+            guarantor_terms_accepted: false,
+            guarantor_confirmed_at: null,
+            guarantor_token: token,
+        })
+        .eq('id', slot.id);
+
+    if (error) {
+        console.error('Error saving guarantor nomination:', error);
+        return { error: 'Could not save guarantor nomination. Ensure guarantor columns exist on rotational_slots.' };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true, token };
+}
+
+export async function verifyGuarantorManually(values: {
+    groupId: string;
+    slotId: string;
+    decision: 'confirm' | 'decline' | 'remove';
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can manually verify or remove a guarantor record.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const updatePayload =
+        values.decision === 'remove'
+            ? {
+                  guarantor_name: null,
+                  guarantor_contact: null,
+                  guarantor_status: 'none',
+                  guarantor_terms_accepted: false,
+                  guarantor_confirmed_at: null,
+                  guarantor_token: null,
+              }
+            : {
+                  guarantor_status: values.decision === 'confirm' ? 'confirmed' : 'declined',
+                  guarantor_terms_accepted: values.decision === 'confirm',
+                  guarantor_confirmed_at: values.decision === 'confirm' ? nowISO : null,
+              };
+
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update(updatePayload)
+        .eq('id', values.slotId)
+        .eq('group_id', values.groupId);
+
+    if (error) {
+        console.error('Error updating guarantor status:', error);
+        return { error: 'Could not update guarantor record.' };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true };
+}
+
+export async function respondToGuarantorRequest(values: {
+    token: string;
+    decision: 'confirm' | 'decline';
+    acceptedTerms?: boolean;
+}) {
+    const supabase = createClient();
+
+    if (!values.token) {
+        return { error: 'Missing guarantor confirmation token.' };
+    }
+    if (values.decision === 'confirm' && !values.acceptedTerms) {
+        return { error: 'You must accept the documented guarantee terms before confirming.' };
+    }
+
+    const { data: slot } = await supabase
+        .from('rotational_slots')
+        .select('id, group_id, guarantor_status')
+        .eq('guarantor_token', values.token)
+        .maybeSingle();
+
+    if (!slot) {
+        return { error: 'Guarantor confirmation request not found.' };
+    }
+    if (slot.guarantor_status === 'confirmed' || slot.guarantor_status === 'declined') {
+        return { error: 'This guarantor request has already been responded to.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update({
+            guarantor_status: values.decision === 'confirm' ? 'confirmed' : 'declined',
+            guarantor_terms_accepted: values.decision === 'confirm',
+            guarantor_confirmed_at: values.decision === 'confirm' ? nowISO : null,
+        })
+        .eq('id', slot.id);
+
+    if (error) {
+        console.error('Error responding to guarantor request:', error);
+        return { error: 'Could not save confirmation response.' };
+    }
+
+    revalidatePath(`/groups/${slot.group_id}`);
+    revalidatePath(`/guarantor/${values.token}`);
+    return { success: true };
+}
 
 export async function joinGroup(values: { phoneNumber: string, token: string }) {
     const supabase = createClient();
@@ -373,7 +526,7 @@ export async function joinGroup(values: { phoneNumber: string, token: string }) 
         
         if (userError || !newUser) {
             console.error("Error creating user:", userError);
-            return { error: "We couldn’t find your profile right now. Please try again." };
+            return { error: "We couldnâ€™t find your profile right now. Please try again." };
         }
         user = newUser;
     }
@@ -737,7 +890,7 @@ export async function recordMemberPayment(values: RecordMemberPaymentValues) {
     const remaining = getSplitRemainingAmount(split);
 
     if (values.amount > remaining + 0.01) {
-        return { error: `Amount exceeds remaining balance (₦${remaining.toLocaleString()}).` };
+        return { error: `Amount exceeds remaining balance (â‚¦${remaining.toLocaleString()}).` };
     }
 
     const { error: paymentError } = await supabase
@@ -903,13 +1056,13 @@ export async function recordProviderPayment(values: RecordProviderPaymentValues)
 
     if (values.amount > remainingGroupFunds + 0.01) {
         return {
-            error: `Cannot pay more than remaining collected group funds (₦${remainingGroupFunds.toLocaleString()}).`,
+            error: `Cannot pay more than remaining collected group funds (â‚¦${remainingGroupFunds.toLocaleString()}).`,
         };
     }
 
     if (values.amount > remainingBillBalance + 0.01) {
         return {
-            error: `Payment exceeds remaining bill balance (₦${remainingBillBalance.toLocaleString()}).`,
+            error: `Payment exceeds remaining bill balance (â‚¦${remainingBillBalance.toLocaleString()}).`,
         };
     }
 
@@ -959,15 +1112,19 @@ export async function saveRotationalOrder(groupId: string, orderedUserIds: strin
         return { error: 'Only a group admin can arrange the collection order.' };
     }
 
-    const [{ data: cycle }, { data: membersData }] = await Promise.all([
+    const [{ data: cycle }, { data: membersData }, { data: existingSlots }] = await Promise.all([
         supabase
             .from('rotational_cycles')
-            .select('id, status')
+            .select('id, status, commitment_deposit_amount')
             .eq('group_id', groupId)
             .single(),
         supabase
             .from('group_members')
             .select('user_id')
+            .eq('group_id', groupId),
+        supabase
+            .from('rotational_slots')
+            .select('user_id, deposit_paid, deposit_applied, deposit_refunded, deposit_status, deposit_reference, guarantor_name, guarantor_contact, guarantor_status, guarantor_terms_accepted, guarantor_confirmed_at, guarantor_token')
             .eq('group_id', groupId),
     ]);
 
@@ -984,17 +1141,35 @@ export async function saveRotationalOrder(groupId: string, orderedUserIds: strin
         return { error: 'Every joined member must have a unique position.' };
     }
 
+    const existingByUser = new Map((existingSlots || []).map((s) => [s.user_id, s]));
+    const expectedDeposit = Math.max(0, Number(cycle.commitment_deposit_amount || 0));
+
     await supabase.from('rotational_slots').delete().eq('cycle_id', cycle.id);
 
-    const slotsToInsert = uniqueOrder.map((userId, index) => ({
-        cycle_id: cycle.id,
-        group_id: groupId,
-        user_id: userId,
-        slot_order: index + 1,
-        has_collected: false,
-        confirmed: false,
-        confirmed_at: null,
-    }));
+    const slotsToInsert = uniqueOrder.map((userId, index) => {
+        const prev = existingByUser.get(userId);
+        return {
+            cycle_id: cycle.id,
+            group_id: groupId,
+            user_id: userId,
+            slot_order: index + 1,
+            has_collected: false,
+            confirmed: false,
+            confirmed_at: null,
+            deposit_expected: expectedDeposit,
+            deposit_paid: prev ? Number(prev.deposit_paid || 0) : 0,
+            deposit_applied: prev ? Number(prev.deposit_applied || 0) : 0,
+            deposit_refunded: prev ? Number(prev.deposit_refunded || 0) : 0,
+            deposit_status: prev?.deposit_status || (expectedDeposit > 0 ? 'pending' : 'not_required'),
+            deposit_reference: prev?.deposit_reference || null,
+            guarantor_name: prev?.guarantor_name || null,
+            guarantor_contact: prev?.guarantor_contact || null,
+            guarantor_status: prev?.guarantor_status || 'none',
+            guarantor_terms_accepted: prev?.guarantor_terms_accepted ?? false,
+            guarantor_confirmed_at: prev?.guarantor_confirmed_at || null,
+            guarantor_token: prev?.guarantor_token || null,
+        };
+    });
 
     const { error: slotsError } = await supabase.from('rotational_slots').insert(slotsToInsert);
     if (slotsError) {
@@ -1075,7 +1250,7 @@ export async function startRotationalCycle(groupId: string) {
     const [{ data: cycle }, { data: membersData }, { data: slotsData }] = await Promise.all([
         supabase
             .from('rotational_cycles')
-            .select('id, contribution_amount, frequency, custom_interval_days, start_date, target_members, deadline_day, payout_day, payout_offset_days, status')
+            .select('id, contribution_amount, commitment_deposit_amount, frequency, custom_interval_days, start_date, target_members, deadline_day, payout_day, payout_offset_days, status')
             .eq('group_id', groupId)
             .single(),
         supabase
@@ -1084,7 +1259,7 @@ export async function startRotationalCycle(groupId: string) {
             .eq('group_id', groupId),
         supabase
             .from('rotational_slots')
-            .select('id, user_id, slot_order, confirmed')
+            .select('id, user_id, slot_order, confirmed, deposit_paid, deposit_status')
             .eq('group_id', groupId)
             .order('slot_order', { ascending: true }),
     ]);
@@ -1114,6 +1289,18 @@ export async function startRotationalCycle(groupId: string) {
         return {
             error: `${unconfirmedCount} member(s) have not confirmed their position and agreement yet.`,
         };
+    }
+
+    const requiredDeposit = Math.max(0, Number(cycle.commitment_deposit_amount || 0));
+    if (requiredDeposit > 0) {
+        const missingDepositCount = slots.filter(
+            (s) => s.deposit_status !== 'held' || Number(s.deposit_paid || 0) < requiredDeposit - 0.01
+        ).length;
+        if (missingDepositCount > 0) {
+            return {
+                error: `${missingDepositCount} member(s) still need their â‚¦${requiredDeposit.toLocaleString()} commitment deposit verified as held before activation.`,
+            };
+        }
     }
 
     const orderedUserIds = slots.map((s) => s.user_id);
@@ -1325,7 +1512,7 @@ export async function submitRotationalPaymentClaim(values: {
     }
 
     if (values.amount > remaining + 0.01) {
-        return { error: `Claimed amount exceeds your remaining balance (₦${remaining.toLocaleString()}).` };
+        return { error: `Claimed amount exceeds your remaining balance (â‚¦${remaining.toLocaleString()}).` };
     }
 
     const { error: claimError } = await supabase.from('rotational_payment_claims').insert({
@@ -1516,7 +1703,7 @@ export async function reviewRotationalPaymentClaim(values: {
         return { success: true };
     }
 
-    // Confirm decision — verify remaining balance and atomically claim status lock so payments are never double-counted
+    // Confirm decision â€” verify remaining balance and atomically claim status lock so payments are never double-counted
     const [{ data: contrib }, { data: confirmedBefore }] = await Promise.all([
         supabase
             .from('rotational_contributions')
@@ -1544,7 +1731,7 @@ export async function reviewRotationalPaymentClaim(values: {
     }
     if (Number(claim.amount) > remainingBefore + 0.01) {
         return {
-            error: `Claim amount (₦${Number(claim.amount).toLocaleString()}) exceeds remaining balance (₦${remainingBefore.toLocaleString()}).`,
+            error: `Claim amount (â‚¦${Number(claim.amount).toLocaleString()}) exceeds remaining balance (â‚¦${remainingBefore.toLocaleString()}).`,
         };
     }
 
@@ -1633,7 +1820,7 @@ export async function recordRotationalContribution(values: {
             : Number(contrib.amount_paid || 0);
     const remaining = Math.max(0, Number(contrib.amount_due) - ledgerPaid);
     if (values.amount > remaining + 0.01) {
-        return { error: `Amount exceeds remaining balance (₦${remaining.toLocaleString()}).` };
+        return { error: `Amount exceeds remaining balance (â‚¦${remaining.toLocaleString()}).` };
     }
 
     const nowISO = new Date().toISOString();
@@ -1762,7 +1949,7 @@ export async function payoutRotationalRound(values: {
     const totalCollected = (roundContribs || []).reduce((sum, c) => sum + Number(c.amount_paid || 0), 0);
     if (requireFullCollection && totalCollected < Number(round.expected_total) - 0.01) {
         return {
-            error: `All contributions must be collected before payout (₦${totalCollected.toLocaleString()} / ₦${Number(round.expected_total).toLocaleString()}).`,
+            error: `All contributions must be collected before payout (â‚¦${totalCollected.toLocaleString()} / â‚¦${Number(round.expected_total).toLocaleString()}).`,
         };
     }
     if (!requireFullCollection && totalCollected <= 0.01) {
@@ -1780,12 +1967,12 @@ export async function payoutRotationalRound(values: {
     }
     if (amountPaid > Number(round.expected_total) + 0.01) {
         return {
-            error: `Amount paid (₦${amountPaid.toLocaleString()}) cannot exceed the authorized round pool (₦${Number(round.expected_total).toLocaleString()}).`,
+            error: `Amount paid (â‚¦${amountPaid.toLocaleString()}) cannot exceed the authorized round pool (â‚¦${Number(round.expected_total).toLocaleString()}).`,
         };
     }
     if (amountPaid > totalCollected + 0.01) {
         return {
-            error: `Amount paid (₦${amountPaid.toLocaleString()}) cannot exceed the collected amount (₦${totalCollected.toLocaleString()}).`,
+            error: `Amount paid (â‚¦${amountPaid.toLocaleString()}) cannot exceed the collected amount (â‚¦${totalCollected.toLocaleString()}).`,
         };
     }
 
@@ -1896,7 +2083,7 @@ export async function closeRotationalCycle(groupId: string) {
 
     const { data: cycle } = await supabase
         .from('rotational_cycles')
-        .select('id, total_rounds, status')
+        .select('id, total_rounds, commitment_deposit_amount, status')
         .eq('group_id', groupId)
         .single();
 
@@ -1914,7 +2101,7 @@ export async function closeRotationalCycle(groupId: string) {
         await Promise.all([
             supabase
                 .from('rotational_slots')
-                .select('id, has_collected')
+                .select('id, has_collected, deposit_paid, deposit_applied, deposit_refunded')
                 .eq('cycle_id', cycle.id),
             supabase
                 .from('rotational_rounds')
@@ -1952,7 +2139,24 @@ export async function closeRotationalCycle(groupId: string) {
             0
         );
         return {
-            error: `Cannot close cycle: ₦${unpaidSum.toLocaleString()} across ${unpaidObligations.length} contribution obligation(s) remains unpaid.`,
+            error: `Cannot close cycle: â‚¦${unpaidSum.toLocaleString()} across ${unpaidObligations.length} contribution obligation(s) remains unpaid.`,
+        };
+    }
+
+    const unreturnedDeposits = (slots || []).reduce(
+        (sum, s) =>
+            sum +
+            Math.max(
+                0,
+                Number(s.deposit_paid || 0) -
+                    Number(s.deposit_applied || 0) -
+                    Number(s.deposit_refunded || 0)
+            ),
+        0
+    );
+    if (Number(cycle.commitment_deposit_amount || 0) > 0 && unreturnedDeposits > 0.01) {
+        return {
+            error: `Return held commitment deposits (â‚¦${unreturnedDeposits.toLocaleString()} remaining) before closing the cycle.`,
         };
     }
 
@@ -2063,7 +2267,7 @@ export async function replaceRotationalMember(values: {
 
     if (outgoingSlot.has_collected && totalRemainingObligation > 0 && !values.acceptPostPayoutTransfer) {
         return {
-            error: `Outgoing member already collected their payout and still has ₦${totalRemainingObligation.toLocaleString()} in unpaid obligations. Acknowledge post-payout obligation assumption first.`,
+            error: `Outgoing member already collected their payout and still has â‚¦${totalRemainingObligation.toLocaleString()} in unpaid obligations. Acknowledge post-payout obligation assumption first.`,
         };
     }
 
@@ -2130,7 +2334,7 @@ export async function replaceRotationalMember(values: {
         changed_by: currentUser.id,
         reason: `Member replacement (slot #${outgoingSlot.slot_order}${
             outgoingSlot.has_collected ? ' [already collected]' : ''
-        }; ₦${totalRemainingObligation.toLocaleString()} remaining obligations): ${values.agreementNote.trim()}`,
+        }; â‚¦${totalRemainingObligation.toLocaleString()} remaining obligations): ${values.agreementNote.trim()}`,
         previous_order: previousOrder,
         new_order: newOrder,
     });
@@ -2138,6 +2342,299 @@ export async function replaceRotationalMember(values: {
     revalidatePath(`/groups/${values.groupId}`);
     revalidatePath('/dashboard');
     return { success: true };
+}
+
+export async function recordCommitmentDeposit(values: {
+    groupId: string;
+    slotId: string;
+    mode: 'submit' | 'verify_held';
+    amount?: number;
+    reference?: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const [{ data: slot }, isAdmin] = await Promise.all([
+        supabase
+            .from('rotational_slots')
+            .select('id, cycle_id, group_id, user_id, deposit_expected, deposit_paid, deposit_status')
+            .eq('id', values.slotId)
+            .single(),
+        isGroupAdmin(supabase, values.groupId, currentUser.id),
+    ]);
+
+    if (!slot || slot.group_id !== values.groupId) {
+        return { error: 'Member slot not found.' };
+    }
+
+    const { data: cycle } = await supabase
+        .from('rotational_cycles')
+        .select('commitment_deposit_amount')
+        .eq('id', slot.cycle_id)
+        .single();
+
+    const expectedDeposit = Math.max(
+        0,
+        Number(cycle?.commitment_deposit_amount ?? slot.deposit_expected ?? 0)
+    );
+    if (expectedDeposit <= 0) {
+        return { error: 'This cycle does not require a commitment deposit.' };
+    }
+
+    if (values.mode === 'submit') {
+        if (slot.user_id !== currentUser.id) {
+            return { error: 'You can only submit confirmation for your own commitment deposit.' };
+        }
+        if (slot.deposit_status === 'held') {
+            return { error: 'Your commitment deposit is already verified as held.' };
+        }
+        const { error } = await supabase
+            .from('rotational_slots')
+            .update({
+                deposit_expected: expectedDeposit,
+                deposit_status: 'submitted',
+                deposit_reference: values.reference?.trim() || null,
+            })
+            .eq('id', slot.id);
+
+        if (error) {
+            return { error: 'Could not submit commitment deposit confirmation. Ensure deposit columns exist.' };
+        }
+        revalidatePath(`/groups/${values.groupId}`);
+        return { success: true };
+    }
+
+    if (!isAdmin) {
+        return { error: 'Only a group admin can verify commitment deposits as held.' };
+    }
+
+    const paidAmount = Math.max(0, Number(values.amount ?? expectedDeposit));
+    if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
+        return { error: 'Deposit amount must be greater than zero.' };
+    }
+
+    const nextStatus = paidAmount >= expectedDeposit - 0.01 ? 'held' : 'pending';
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update({
+            deposit_expected: expectedDeposit,
+            deposit_paid: Math.min(expectedDeposit, paidAmount),
+            deposit_status: nextStatus,
+            deposit_reference: values.reference?.trim() || null,
+        })
+        .eq('id', slot.id);
+
+    if (error) {
+        console.error('Error recording commitment deposit:', error);
+        return { error: 'Could not update commitment deposit. Ensure deposit columns exist.' };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+export async function applyCommitmentDepositToDefault(values: {
+    groupId: string;
+    slotId: string;
+    contributionId: string;
+    reason?: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can initiate a default recovery from a commitment deposit.' };
+    }
+
+    const [{ data: slot }, { data: contrib }] = await Promise.all([
+        supabase
+            .from('rotational_slots')
+            .select('id, cycle_id, group_id, user_id, deposit_paid, deposit_applied, deposit_refunded')
+            .eq('id', values.slotId)
+            .single(),
+        supabase
+            .from('rotational_contributions')
+            .select('id, round_id, cycle_id, group_id, user_id, amount_due, amount_paid')
+            .eq('id', values.contributionId)
+            .single(),
+    ]);
+
+    if (!slot || !contrib || slot.group_id !== values.groupId || contrib.user_id !== slot.user_id) {
+        return { error: 'Invalid slot or contribution obligation selected.' };
+    }
+
+    const availableDeposit = Math.max(
+        0,
+        Number(slot.deposit_paid || 0) -
+            Number(slot.deposit_applied || 0) -
+            Number(slot.deposit_refunded || 0)
+    );
+    const remainingObligation = Math.max(
+        0,
+        Number(contrib.amount_due || 0) - Number(contrib.amount_paid || 0)
+    );
+
+    if (availableDeposit <= 0.01) {
+        return { error: 'This member has no remaining commitment deposit buffer to apply.' };
+    }
+    if (remainingObligation <= 0.01) {
+        return { error: 'This round contribution is already fully paid.' };
+    }
+
+    const applyAmount = Math.round(Math.min(availableDeposit, remainingObligation) * 100) / 100;
+    const nowISO = new Date().toISOString();
+    const auditRef = values.reason?.trim()
+        ? `Commitment Deposit Default Recovery: ${values.reason.trim()}`
+        : 'Applied from Commitment Deposit due to default';
+
+    const { error: claimError } = await supabase.from('rotational_payment_claims').insert({
+        contribution_id: contrib.id,
+        round_id: contrib.round_id,
+        cycle_id: contrib.cycle_id,
+        group_id: values.groupId,
+        user_id: contrib.user_id,
+        amount: applyAmount,
+        payment_method: 'commitment_deposit',
+        payment_date: nowISO.split('T')[0],
+        reference: auditRef,
+        status: 'confirmed',
+        verified_by: currentUser.id,
+        verified_at: nowISO,
+    });
+
+    if (claimError) {
+        console.error('Error recording deposit recovery transaction:', claimError);
+        return { error: 'Could not apply commitment deposit to contribution transaction ledger.' };
+    }
+
+    await syncContributionFromTransactions(
+        supabase,
+        contrib,
+        currentUser.id,
+        'commitment_deposit',
+        auditRef,
+        nowISO
+    );
+
+    const nextApplied = Number(slot.deposit_applied || 0) + applyAmount;
+    const remainingAfter = Math.max(
+        0,
+        Number(slot.deposit_paid || 0) - nextApplied - Number(slot.deposit_refunded || 0)
+    );
+
+    await supabase
+        .from('rotational_slots')
+        .update({
+            deposit_applied: nextApplied,
+            deposit_status: remainingAfter <= 0.01 ? 'applied_to_default' : 'partially_applied',
+        })
+        .eq('id', slot.id);
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true, appliedAmount: applyAmount };
+}
+
+export async function refundCommitmentDeposits(values: {
+    groupId: string;
+    slotId?: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can return commitment deposits.' };
+    }
+
+    const { data: cycle } = await supabase
+        .from('rotational_cycles')
+        .select('id, commitment_deposit_amount')
+        .eq('group_id', values.groupId)
+        .single();
+
+    if (!cycle) {
+        return { error: 'Rotational cycle not found.' };
+    }
+
+    const [{ data: slots }, { data: contribs }] = await Promise.all([
+        supabase
+            .from('rotational_slots')
+            .select('id, user_id, deposit_paid, deposit_applied, deposit_refunded')
+            .eq('cycle_id', cycle.id),
+        supabase
+            .from('rotational_contributions')
+            .select('user_id, amount_due, amount_paid')
+            .eq('cycle_id', cycle.id),
+    ]);
+
+    const owedByUser = new Map<string, number>();
+    (contribs || []).forEach((c) => {
+        const owed = Math.max(0, Number(c.amount_due || 0) - Number(c.amount_paid || 0));
+        owedByUser.set(c.user_id, (owedByUser.get(c.user_id) || 0) + owed);
+    });
+
+    const targetSlots = values.slotId
+        ? (slots || []).filter((s) => s.id === values.slotId)
+        : (slots || []);
+
+    if (targetSlots.length === 0) {
+        return { error: 'No member slots found to refund.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    let refundedCount = 0;
+
+    for (const slot of targetSlots) {
+        const available = Math.max(
+            0,
+            Number(slot.deposit_paid || 0) -
+                Number(slot.deposit_applied || 0) -
+                Number(slot.deposit_refunded || 0)
+        );
+        if (available <= 0.01) continue;
+
+        const memberOwed = owedByUser.get(slot.user_id) || 0;
+        if (memberOwed > 0.01) {
+            if (values.slotId) {
+                return {
+                    error: `Cannot return deposit while this member still owes â‚¦${memberOwed.toLocaleString()} in scheduled contributions.`,
+                };
+            }
+            continue;
+        }
+
+        await supabase
+            .from('rotational_slots')
+            .update({
+                deposit_refunded: Number(slot.deposit_refunded || 0) + available,
+                deposit_status: 'refunded',
+                deposit_refunded_at: nowISO,
+            })
+            .eq('id', slot.id);
+        refundedCount += 1;
+    }
+
+    if (refundedCount === 0) {
+        return {
+            error: 'No eligible held commitment deposits are ready to return (either already returned/applied or members still have unpaid obligations).',
+        };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    revalidatePath('/dashboard');
+    return { success: true, refundedCount };
 }
 
 export async function revokeDirectInvite(formData: FormData) {
@@ -2170,6 +2667,157 @@ export async function revokeDirectInvite(formData: FormData) {
     }
     
     revalidatePath(`/groups/${groupId}/add-members`);
+    return { success: true };
+}
+export async function nominateRotationalGuarantor(values: {
+    groupId: string;
+    slotId: string;
+    guarantorName: string;
+    guarantorContact: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join the group first.' };
+    }
+
+    if (!values.guarantorName || values.guarantorName.trim().length < 2) {
+        return { error: 'Enter the guarantor full name.' };
+    }
+    if (!values.guarantorContact || values.guarantorContact.trim().length < 5) {
+        return { error: 'Enter the guarantor phone/WhatsApp number or email.' };
+    }
+
+    const [{ data: slot }, isAdmin] = await Promise.all([
+        supabase
+            .from('rotational_slots')
+            .select('id, group_id, user_id')
+            .eq('id', values.slotId)
+            .single(),
+        isGroupAdmin(supabase, values.groupId, currentUser.id),
+    ]);
+
+    if (!slot || slot.group_id !== values.groupId) {
+        return { error: 'Member slot not found.' };
+    }
+    if (!isAdmin && slot.user_id !== currentUser.id) {
+        return { error: 'You can only nominate a guarantor for your own position.' };
+    }
+
+    const token = crypto.randomBytes(16).toString('hex');
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update({
+            guarantor_name: values.guarantorName.trim(),
+            guarantor_contact: values.guarantorContact.trim(),
+            guarantor_status: 'pending_confirmation',
+            guarantor_terms_accepted: false,
+            guarantor_confirmed_at: null,
+            guarantor_token: token,
+        })
+        .eq('id', slot.id);
+
+    if (error) {
+        console.error('Error saving guarantor nomination:', error);
+        return { error: 'Could not save guarantor nomination. Ensure guarantor columns exist on rotational_slots.' };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true, token };
+}
+
+export async function verifyGuarantorManually(values: {
+    groupId: string;
+    slotId: string;
+    decision: 'confirm' | 'decline' | 'remove';
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can manually verify or remove a guarantor record.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const updatePayload =
+        values.decision === 'remove'
+            ? {
+                  guarantor_name: null,
+                  guarantor_contact: null,
+                  guarantor_status: 'none',
+                  guarantor_terms_accepted: false,
+                  guarantor_confirmed_at: null,
+                  guarantor_token: null,
+              }
+            : {
+                  guarantor_status: values.decision === 'confirm' ? 'confirmed' : 'declined',
+                  guarantor_terms_accepted: values.decision === 'confirm',
+                  guarantor_confirmed_at: values.decision === 'confirm' ? nowISO : null,
+              };
+
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update(updatePayload)
+        .eq('id', values.slotId)
+        .eq('group_id', values.groupId);
+
+    if (error) {
+        console.error('Error updating guarantor status:', error);
+        return { error: 'Could not update guarantor record.' };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true };
+}
+
+export async function respondToGuarantorRequest(values: {
+    token: string;
+    decision: 'confirm' | 'decline';
+    acceptedTerms?: boolean;
+}) {
+    const supabase = createClient();
+
+    if (!values.token) {
+        return { error: 'Missing guarantor confirmation token.' };
+    }
+    if (values.decision === 'confirm' && !values.acceptedTerms) {
+        return { error: 'You must accept the documented guarantee terms before confirming.' };
+    }
+
+    const { data: slot } = await supabase
+        .from('rotational_slots')
+        .select('id, group_id, guarantor_status')
+        .eq('guarantor_token', values.token)
+        .maybeSingle();
+
+    if (!slot) {
+        return { error: 'Guarantor confirmation request not found.' };
+    }
+    if (slot.guarantor_status === 'confirmed' || slot.guarantor_status === 'declined') {
+        return { error: 'This guarantor request has already been responded to.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update({
+            guarantor_status: values.decision === 'confirm' ? 'confirmed' : 'declined',
+            guarantor_terms_accepted: values.decision === 'confirm',
+            guarantor_confirmed_at: values.decision === 'confirm' ? nowISO : null,
+        })
+        .eq('id', slot.id);
+
+    if (error) {
+        console.error('Error responding to guarantor request:', error);
+        return { error: 'Could not save confirmation response.' };
+    }
+
+    revalidatePath(`/groups/${slot.group_id}`);
+    revalidatePath(`/guarantor/${values.token}`);
     return { success: true };
 }
 
@@ -2223,6 +2871,158 @@ export async function regenerateCommunityInvite(formData: FormData) {
     }
 
     revalidatePath(`/groups/${groupId}/add-members`);
+    return { success: true };
+}
+
+export async function nominateRotationalGuarantor(values: {
+    groupId: string;
+    slotId: string;
+    guarantorName: string;
+    guarantorContact: string;
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in or join the group first.' };
+    }
+
+    if (!values.guarantorName || values.guarantorName.trim().length < 2) {
+        return { error: 'Enter the guarantor full name.' };
+    }
+    if (!values.guarantorContact || values.guarantorContact.trim().length < 5) {
+        return { error: 'Enter the guarantor phone/WhatsApp number or email.' };
+    }
+
+    const [{ data: slot }, isAdmin] = await Promise.all([
+        supabase
+            .from('rotational_slots')
+            .select('id, group_id, user_id')
+            .eq('id', values.slotId)
+            .single(),
+        isGroupAdmin(supabase, values.groupId, currentUser.id),
+    ]);
+
+    if (!slot || slot.group_id !== values.groupId) {
+        return { error: 'Member slot not found.' };
+    }
+    if (!isAdmin && slot.user_id !== currentUser.id) {
+        return { error: 'You can only nominate a guarantor for your own position.' };
+    }
+
+    const token = crypto.randomBytes(16).toString('hex');
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update({
+            guarantor_name: values.guarantorName.trim(),
+            guarantor_contact: values.guarantorContact.trim(),
+            guarantor_status: 'pending_confirmation',
+            guarantor_terms_accepted: false,
+            guarantor_confirmed_at: null,
+            guarantor_token: token,
+        })
+        .eq('id', slot.id);
+
+    if (error) {
+        console.error('Error saving guarantor nomination:', error);
+        return { error: 'Could not save guarantor nomination. Ensure guarantor columns exist on rotational_slots.' };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true, token };
+}
+
+export async function verifyGuarantorManually(values: {
+    groupId: string;
+    slotId: string;
+    decision: 'confirm' | 'decline' | 'remove';
+}) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Please sign in first.' };
+    }
+
+    const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
+    if (!isAdmin) {
+        return { error: 'Only a group admin can manually verify or remove a guarantor record.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const updatePayload =
+        values.decision === 'remove'
+            ? {
+                  guarantor_name: null,
+                  guarantor_contact: null,
+                  guarantor_status: 'none',
+                  guarantor_terms_accepted: false,
+                  guarantor_confirmed_at: null,
+                  guarantor_token: null,
+              }
+            : {
+                  guarantor_status: values.decision === 'confirm' ? 'confirmed' : 'declined',
+                  guarantor_terms_accepted: values.decision === 'confirm',
+                  guarantor_confirmed_at: values.decision === 'confirm' ? nowISO : null,
+              };
+
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update(updatePayload)
+        .eq('id', values.slotId)
+        .eq('group_id', values.groupId);
+
+    if (error) {
+        console.error('Error updating guarantor status:', error);
+        return { error: 'Could not update guarantor record.' };
+    }
+
+    revalidatePath(`/groups/${values.groupId}`);
+    return { success: true };
+}
+
+export async function respondToGuarantorRequest(values: {
+    token: string;
+    decision: 'confirm' | 'decline';
+    acceptedTerms?: boolean;
+}) {
+    const supabase = createClient();
+
+    if (!values.token) {
+        return { error: 'Missing guarantor confirmation token.' };
+    }
+    if (values.decision === 'confirm' && !values.acceptedTerms) {
+        return { error: 'You must accept the documented guarantee terms before confirming.' };
+    }
+
+    const { data: slot } = await supabase
+        .from('rotational_slots')
+        .select('id, group_id, guarantor_status')
+        .eq('guarantor_token', values.token)
+        .maybeSingle();
+
+    if (!slot) {
+        return { error: 'Guarantor confirmation request not found.' };
+    }
+    if (slot.guarantor_status === 'confirmed' || slot.guarantor_status === 'declined') {
+        return { error: 'This guarantor request has already been responded to.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const { error } = await supabase
+        .from('rotational_slots')
+        .update({
+            guarantor_status: values.decision === 'confirm' ? 'confirmed' : 'declined',
+            guarantor_terms_accepted: values.decision === 'confirm',
+            guarantor_confirmed_at: values.decision === 'confirm' ? nowISO : null,
+        })
+        .eq('id', slot.id);
+
+    if (error) {
+        console.error('Error responding to guarantor request:', error);
+        return { error: 'Could not save confirmation response.' };
+    }
+
+    revalidatePath(`/groups/${slot.group_id}`);
+    revalidatePath(`/guarantor/${values.token}`);
     return { success: true };
 }
 

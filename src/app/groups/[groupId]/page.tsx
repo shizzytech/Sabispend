@@ -160,7 +160,7 @@ export default async function GroupPage({
   const { data: rotationalCycleData } = await supabase
     .from("rotational_cycles")
     .select(
-      "id, group_id, description, contribution_amount, frequency, custom_interval_days, start_date, target_members, deadline_day, payout_day, payout_offset_days, require_full_collection, current_round, total_rounds, status"
+      "id, group_id, description, contribution_amount, commitment_deposit_amount, frequency, custom_interval_days, start_date, target_members, deadline_day, payout_day, payout_offset_days, require_full_collection, current_round, total_rounds, status"
     )
     .eq("group_id", params.groupId)
     .maybeSingle();
@@ -184,7 +184,7 @@ export default async function GroupPage({
     ] = await Promise.all([
       supabase
         .from("rotational_slots")
-        .select("id, user_id, slot_order, has_collected, collected_at, confirmed, confirmed_at")
+        .select("id, user_id, slot_order, has_collected, collected_at, confirmed, confirmed_at, deposit_expected, deposit_paid, deposit_applied, deposit_refunded, deposit_status, deposit_reference, deposit_refunded_at, guarantor_name, guarantor_contact, guarantor_status, guarantor_terms_accepted, guarantor_confirmed_at, guarantor_token")
         .eq("cycle_id", rotationalCycle.id)
         .order("slot_order", { ascending: true }),
       supabase
