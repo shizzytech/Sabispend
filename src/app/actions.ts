@@ -5978,7 +5978,20 @@ export async function generateGuestRecoveryLink() {
         insertErr = retry.error;
     }
 
+    if (revokeOldErr?.code === '42501') {
+        return {
+            error:
+                'Database permission denied (42501) on guest_recovery_credentials. Add SUPABASE_SERVICE_ROLE_KEY to .env and restart the dev server.',
+        };
+    }
+
     if (insertErr) {
+        if (insertErr.code === '42501') {
+            return {
+                error:
+                    'Database permission denied (42501) on guest_recovery_credentials. Add SUPABASE_SERVICE_ROLE_KEY to .env and restart the dev server.',
+            };
+        }
         console.error('Error generating guest recovery credential:', insertErr);
         return { error: 'Could not generate a recovery link right now.' };
     }
@@ -6018,6 +6031,12 @@ export async function revokeGuestRecoveryLink() {
         .is('revoked_at', null);
 
     if (error) {
+        if (error.code === '42501') {
+            return {
+                error:
+                    'Database permission denied (42501) on guest_recovery_credentials. Add SUPABASE_SERVICE_ROLE_KEY to .env and restart the dev server.',
+            };
+        }
         if (error.code === '42P01' || error.code === 'PGRST205') {
             return {
                 error:
