@@ -1,11 +1,30 @@
 import Header from "@/components/header";
 import { AddExpenseForm } from "@/components/add-expense-form";
+import { FullAccountRequiredCard } from "@/components/full-account-required";
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/auth/require-user";
+import { getCurrentSessionContext, requireUser } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function AddExpensePage({ params }: { params: { groupId: string } }) {
   const user = await requireUser();
+  const sessionCtx = await getCurrentSessionContext();
+
+  if (sessionCtx?.authMethod !== 'supabase_auth') {
+    return (
+      <div className="flex min-h-screen w-full flex-col">
+        <Header />
+        <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col justify-center bg-background p-4 md:p-10">
+          <FullAccountRequiredCard
+            featureName="Add Group Expenses"
+            description="Guest members can view the groups they joined, track their balances, and leave from their Guest Profile. Complete full account setup to create new shared expenses."
+            backHref={`/groups/${params.groupId}`}
+            backLabel="Back to Group"
+          />
+        </main>
+      </div>
+    );
+  }
+
   const supabase = createClient();
 
   // Membership check

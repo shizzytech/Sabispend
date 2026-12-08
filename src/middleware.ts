@@ -18,6 +18,19 @@ export function middleware(request: NextRequest) {
     return response;
   }
 
+  // Enforce private no-cache / no-index headers on Platform Control Centre routes
+  if (
+    pathname.startsWith('/platform-admin') ||
+    pathname.startsWith('/api/platform-admin')
+  ) {
+    const response = NextResponse.next();
+    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    response.headers.set('X-Frame-Options', 'DENY');
+    response.headers.set('X-Content-Type-Options', 'nosniff');
+    return response;
+  }
+
   // Always allow public, auth, invite, and linking routes without modifying session cookies
   if (
     pathname === '/' ||

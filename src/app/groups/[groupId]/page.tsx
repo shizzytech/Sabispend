@@ -43,9 +43,11 @@ import {
   type ReliabilityDefaultInput,
 } from "@/lib/rotational/reliability";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { requireUser } from "@/lib/auth/require-user";
+import { getCurrentSessionContext, requireUser } from "@/lib/auth/require-user";
+import { GuestGatedButton } from "@/components/full-account-required";
 import { isGroupAdmin } from "@/lib/auth/group-admin";
 import { createClient } from "@/lib/supabase/server";
+import { createPrivilegedServerClient } from "@/lib/supabase/admin";
 import {
   getSplitPaidAmount,
   getSplitRemainingAmount,
@@ -120,7 +122,11 @@ export default async function GroupPage({
   params: { groupId: string };
   searchParams?: { [key: string]: string | string[] | undefined };
 }) {
-  const currentUser = await requireUser();
+  const [currentUser, sessionCtx] = await Promise.all([
+    requireUser(),
+    getCurrentSessionContext(),
+  ]);
+  const isGuest = sessionCtx?.authMethod !== "supabase_auth";
   const supabase = createClient();
   const isNewMember = searchParams?.new_member === "true";
 
@@ -564,6 +570,7 @@ export default async function GroupPage({
       normalizePayoutVerificationStatus,
       selectActivePayoutAccount,
     } = await import("@/lib/security/payout-crypto");
+    const privilegedDb = createPrivilegedServerClient();
     const memberIds = members.map((m) => m.id);
     const defaultIds = rotationalDefaults.map((d) => d.id).filter(Boolean);
     const [
@@ -576,7 +583,7 @@ export default async function GroupPage({
       { data: resolutionsData },
       { data: pendingOtpData },
     ] = await Promise.all([
-      supabase
+      privilegedDb
         .from("member_payout_accounts")
         .select(
           "id, user_id, bank_name, account_number_encrypted, account_number, account_name, account_type, verification_status, is_active, created_at, updated_at"
@@ -591,7 +598,7 @@ export default async function GroupPage({
         .eq("user_id", currentUser.id)
         .maybeSingle(),
       memberIds.length > 0
-        ? supabase
+        ? privilegedDb
             .from("member_payout_accounts")
             .select("user_id")
             .in("user_id", memberIds)
@@ -624,7 +631,7 @@ export default async function GroupPage({
             .order("resolution_date", { ascending: false })
         : Promise.resolve({ data: [] }),
       isOwner
-        ? supabase
+        ? privilegedDb
             .from("member_verification_codes")
             .select("id, user_id, group_id, purpose, delivery_channel, status, created_at, expires_at")
             .eq("group_id", params.groupId)
@@ -656,7 +663,7 @@ export default async function GroupPage({
       myAccExtendedRes.error &&
       (myAccExtendedRes.error.code === "42703" || myAccExtendedRes.error.code === "PGRST204")
     ) {
-      const { data: legacyAccs } = await supabase
+      const { data: legacyAccs } = await privilegedDb
         .from("member_payout_accounts")
         .select("user_id, bank_name, account_number, account_name, account_type, created_at, updated_at")
         .eq("user_id", currentUser.id);
@@ -711,7 +718,7 @@ export default async function GroupPage({
 
         if (hasOpenAccessLog) {
           const [turnAccRes, { data: turnCycleBinding }] = await Promise.all([
-            supabase
+            privilegedDb
               .from("member_payout_accounts")
               .select(
                 "id, user_id, bank_name, account_number_encrypted, account_number, account_name, account_type, verification_status, is_active, created_at, updated_at"
@@ -730,7 +737,7 @@ export default async function GroupPage({
             turnAccRes.error &&
             (turnAccRes.error.code === "42703" || turnAccRes.error.code === "PGRST204")
           ) {
-            const { data: legacyTurnAccs } = await supabase
+            const { data: legacyTurnAccs } = await privilegedDb
               .from("member_payout_accounts")
               .select("user_id, bank_name, account_number, account_name, account_type, updated_at")
               .eq("user_id", activeTurnRound.recipient_user_id);
@@ -806,7 +813,12 @@ export default async function GroupPage({
               </div>
               <p className="text-muted-foreground">{members.length} members</p>
             </div>
-            <div className="ml-auto flex gap-2">
+            <div className="ml-auto flex flex-wrap gap-2">
+              {isGuest && (
+                <Button asChild variant="outline">
+                  <Link href="/profile">Guest Profile &amp; Leave</Link>
+                </Button>
+              )}
               {isOwner && (
                 <Button asChild variant="outline">
                   <Link href={`/groups/${groupData.id}/add-members`}>
@@ -816,12 +828,19 @@ export default async function GroupPage({
                 </Button>
               )}
               {!isRotational && !isSavings && (
-                <Button asChild>
-                  <Link href={`/groups/${groupData.id}/add-expense`}>
+                isGuest ? (
+                  <GuestGatedButton featureName="Add Group Expenses">
                     <PlusCircle className="mr-2 h-4 w-4" />
                     Add Expense
-                  </Link>
-                </Button>
+                  </GuestGatedButton>
+                ) : (
+                  <Button asChild>
+                    <Link href={`/groups/${groupData.id}/add-expense`}>
+                      <PlusCircle className="mr-2 h-4 w-4" />
+                      Add Expense
+                    </Link>
+                  </Button>
+                )
               )}
             </div>
           </div>
@@ -1433,12 +1452,19 @@ export default async function GroupPage({
                       <p className="text-muted-foreground mb-4">
                         Add the first expense or group collection to get things started.
                       </p>
-                      <Button asChild>
-                        <Link href={`/groups/${groupData.id}/add-expense`}>
+                      {isGuest ? (
+                        <GuestGatedButton featureName="Add Group Expenses">
                           <PlusCircle className="mr-2 h-4 w-4" />
                           Add an Expense
-                        </Link>
-                      </Button>
+                        </GuestGatedButton>
+                      ) : (
+                        <Button asChild>
+                          <Link href={`/groups/${groupData.id}/add-expense`}>
+                            <PlusCircle className="mr-2 h-4 w-4" />
+                            Add an Expense
+                          </Link>
+                        </Button>
+                      )}
                     </div>
                   )}
                 </CardContent>

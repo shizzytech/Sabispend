@@ -134,8 +134,9 @@ export async function registerMyPhoneNumber(
 
 export async function logout() {
   const supabase = createClient();
+  const db = createPrivilegedServerClient();
   const cookieStore = await cookies();
-  await revokeCurrentGuestSession(supabase, cookieStore);
+  await revokeCurrentGuestSession(db, cookieStore);
   await supabase.auth.signOut();
   redirect('/login');
 }
@@ -763,7 +764,7 @@ export async function acceptInvite(token: string) {
         console.error('Error updating invite status:', updateError);
     }
     
-    await createGuestDeviceSession(supabase, cookieStore, invite.target_user_id);
+    await createGuestDeviceSession(createPrivilegedServerClient(), cookieStore, invite.target_user_id);
 
     revalidatePath(`/groups/${invite.group_id}`);
     
@@ -822,10 +823,17 @@ interface AddExpenseValues {
 
 export async function addExpense(values: AddExpenseValues) {
     const supabase = createClient();
-    const currentUser = await getCurrentUser();
-    if (!currentUser) {
+    const sessionCtx = await getCurrentSessionContext();
+    if (!sessionCtx) {
         return { error: 'Please sign in or join a group first.' };
     }
+    if (sessionCtx.authMethod !== 'supabase_auth') {
+        return {
+            error:
+                'Full account setup is required to add new group expenses. Complete your account setup first.',
+        };
+    }
+    const currentUser = sessionCtx.user;
 
     const { count: membershipCount } = await supabase
         .from('group_members')
@@ -4181,10 +4189,11 @@ type RawPayoutAccountRecord = {
 };
 
 async function fetchRawPayoutAccountsForUser(
-    supabase: ReturnType<typeof createClient>,
+    _supabase: ReturnType<typeof createClient>,
     userId: string
 ): Promise<RawPayoutAccountRecord[]> {
-    const { data, error } = await supabase
+    const db = createPrivilegedServerClient();
+    const { data, error } = await db
         .from('member_payout_accounts')
         .select(
             'id, user_id, bank_name, account_number_encrypted, account_number, account_name, account_type, verification_status, is_active, created_at, updated_at'
@@ -4201,7 +4210,7 @@ async function fetchRawPayoutAccountsForUser(
         console.warn('Error querying extended payout accounts:', error);
     }
 
-    const { data: legacyData } = await supabase
+    const { data: legacyData } = await db
         .from('member_payout_accounts')
         .select('user_id, bank_name, account_number, account_name, account_type, created_at, updated_at')
         .eq('user_id', userId);
@@ -4302,13 +4311,14 @@ type VerificationPurpose =
     | 'change_phone_number';
 
 async function verifyAndConsumeVerificationChallenge(
-    supabase: ReturnType<typeof createClient>,
+    _supabase: ReturnType<typeof createClient>,
     params: {
         userId: string;
         purpose: VerificationPurpose;
         submittedOtp: string;
     }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const supabase = createPrivilegedServerClient();
     const { verifyOtpCodeHash } = await import('@/lib/security/payout-crypto');
     const submittedOtp = (params.submittedOtp || '').replace(/\s+/g, '').trim();
     if (!/^\d{6}$/.test(submittedOtp)) {
@@ -4425,7 +4435,7 @@ async function verifyAndConsumeVerificationChallenge(
 }
 
 async function issueVerificationChallenge(
-    supabase: ReturnType<typeof createClient>,
+    _supabase: ReturnType<typeof createClient>,
     params: {
         userId: string;
         groupId: string | null;
@@ -4434,6 +4444,7 @@ async function issueVerificationChallenge(
         displayName: string | null;
     }
 ) {
+    const supabase = createPrivilegedServerClient();
     const { generateSixDigitOtp, hashOtpCode } = await import('@/lib/security/payout-crypto');
 
     const { data: recentCode, error: recentError } = await supabase
@@ -4672,9 +4683,10 @@ export async function registerPayoutAccount(values: {
     const accountLast4 = cleanedAccountNumber.slice(-4);
     const shouldActivate = values.setAsActive !== false;
     const verificationStatus = hasExisting ? 'Verified' : 'Pending';
+    const db = createPrivilegedServerClient();
 
     if (shouldActivate && hasExisting) {
-        await supabase
+        await db
             .from('member_payout_accounts')
             .update({ is_active: false })
             .eq('user_id', currentUser.id);
@@ -4684,7 +4696,7 @@ export async function registerPayoutAccount(values: {
     let saveError: { code?: string; message?: string } | null = null;
 
     if (values.accountId && !values.addNew) {
-        const { data: updatedRow, error: updErr } = await supabase
+        const { data: updatedRow, error: updErr } = await db
             .from('member_payout_accounts')
             .update({
                 bank_name: bankName,
@@ -4707,7 +4719,7 @@ export async function registerPayoutAccount(values: {
         saveError = updErr;
         if (updatedRow?.id) savedAccountId = updatedRow.id;
     } else if (values.addNew && hasExisting) {
-        const { data: insertedRow, error: insErr } = await supabase
+        const { data: insertedRow, error: insErr } = await db
             .from('member_payout_accounts')
             .insert({
                 user_id: currentUser.id,
@@ -4731,7 +4743,7 @@ export async function registerPayoutAccount(values: {
     } else {
         const existingSingle = existingAccounts[0];
         if (existingSingle?.id) {
-            const { data: updatedRow, error: updErr } = await supabase
+            const { data: updatedRow, error: updErr } = await db
                 .from('member_payout_accounts')
                 .update({
                     bank_name: bankName,
@@ -4754,7 +4766,7 @@ export async function registerPayoutAccount(values: {
             saveError = updErr;
             if (updatedRow?.id) savedAccountId = updatedRow.id;
         } else {
-            const { data: upsertedRow, error: upsErr } = await supabase
+            const { data: upsertedRow, error: upsErr } = await db
                 .from('member_payout_accounts')
                 .upsert(
                     {
@@ -4788,7 +4800,7 @@ export async function registerPayoutAccount(values: {
                     'Adding multiple saved payout accounts requires the Section 9 member_payout_accounts migration.',
             };
         }
-        const retry = await supabase
+        const retry = await db
             .from('member_payout_accounts')
             .upsert(
                 {
@@ -4892,13 +4904,14 @@ export async function setActiveCyclePayoutAccount(values: {
         return { error: verified.error };
     }
 
+    const db = createPrivilegedServerClient();
     const nowISO = new Date().toISOString();
-    await supabase
+    await db
         .from('member_payout_accounts')
         .update({ is_active: false })
         .eq('user_id', currentUser.id);
 
-    const { error: activateErr } = await supabase
+    const { error: activateErr } = await db
         .from('member_payout_accounts')
         .update({
             is_active: true,
@@ -5069,14 +5082,15 @@ export async function dispatchMemberPayoutOtp(values: {
     const nowISO = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
-    await supabase
+    const db = createPrivilegedServerClient();
+    await db
         .from('member_verification_codes')
         .update({ status: 'superseded', consumed_at: nowISO })
         .eq('user_id', values.targetUserId)
         .eq('purpose', purpose)
         .is('consumed_at', null);
 
-    const { error: insertErr } = await supabase.from('member_verification_codes').insert({
+    const { error: insertErr } = await db.from('member_verification_codes').insert({
         user_id: values.targetUserId,
         group_id: values.groupId,
         purpose,
@@ -5223,7 +5237,7 @@ export async function verifyGuestRecoveryOtp(values: {
             return { error: 'Could not link your existing guest account to this login.' };
         }
 
-        await revokeCurrentGuestSession(supabase, cookieStore);
+        await revokeCurrentGuestSession(createPrivilegedServerClient(), cookieStore);
         revalidatePath('/dashboard');
         return {
             success: true,
@@ -5234,7 +5248,9 @@ export async function verifyGuestRecoveryOtp(values: {
     }
 
     // Otherwise issue a fresh device session cookie bound to the permanent user_id.
-    await createGuestDeviceSession(supabase, cookieStore, existingUser.id);
+    await createGuestDeviceSession(createPrivilegedServerClient(), cookieStore, existingUser.id, {
+        recoverySource: 'phone_otp',
+    });
     revalidatePath('/dashboard');
     return {
         success: true,
@@ -5673,35 +5689,52 @@ export async function grantContributionGraceExtension(values: {
 }
 
 export async function leaveGroupSafely(groupId: string) {
-    const supabase = createClient();
+    const db = createPrivilegedServerClient();
     const currentUser = await getCurrentUser();
     if (!currentUser) {
         return { error: 'Please sign in first.' };
     }
 
-    const [{ data: cycles }, { data: openDefaults }] = await Promise.all([
-        supabase
-            .from('rotational_cycles')
-            .select('id, status')
-            .eq('group_id', groupId)
-            .in('status', ['active', 'completed']),
-        supabase
-            .from('rotational_defaults')
-            .select('id, amount_owed, status')
-            .eq('group_id', groupId)
-            .eq('user_id', currentUser.id)
-            .neq('status', 'resolved'),
-    ]);
+    const [{ data: groupInfo }, { count: totalMembersCount }, { data: cycles }, { data: openDefaults }] =
+        await Promise.all([
+            db
+                .from('groups')
+                .select('id, owner_id, name')
+                .eq('id', groupId)
+                .maybeSingle(),
+            db
+                .from('group_members')
+                .select('*', { count: 'exact', head: true })
+                .eq('group_id', groupId),
+            db
+                .from('rotational_cycles')
+                .select('id, status')
+                .eq('group_id', groupId)
+                .in('status', ['active', 'completed']),
+            db
+                .from('rotational_defaults')
+                .select('id, amount_owed, status')
+                .eq('group_id', groupId)
+                .eq('user_id', currentUser.id)
+                .neq('status', 'resolved'),
+        ]);
+
+    if (groupInfo?.owner_id === currentUser.id && (totalMembersCount || 0) > 1) {
+        return {
+            error:
+                'Group admins cannot leave while other members remain in the group. Transfer ownership or resolve membership first.',
+        };
+    }
 
     const cycleIds = (cycles || []).map((c) => c.id);
     if (cycleIds.length > 0) {
         const [{ data: mySlots }, { data: myContribs }] = await Promise.all([
-            supabase
+            db
                 .from('rotational_slots')
                 .select('has_collected')
                 .in('cycle_id', cycleIds)
                 .eq('user_id', currentUser.id),
-            supabase
+            db
                 .from('rotational_contributions')
                 .select('amount_due, amount_paid')
                 .in('cycle_id', cycleIds)
@@ -5717,8 +5750,8 @@ export async function leaveGroupSafely(groupId: string) {
         if (unpaidTotal > 0.01 || (openDefaults && openDefaults.length > 0)) {
             return {
                 error: hasCollectedAny
-                    ? `Cannot leave group: you have already collected a payout and still hold â‚¦${unpaidTotal.toLocaleString()} in unresolved obligations. Your financial records remain preserved for authorized group administrators.`
-                    : `Cannot leave group while â‚¦${unpaidTotal.toLocaleString()} in scheduled obligations or defaults remain unresolved.`,
+                    ? `Cannot leave group: you have already collected a payout and still hold ₦${unpaidTotal.toLocaleString()} in unresolved obligations. Your financial records remain preserved for authorized group administrators.`
+                    : `Cannot leave group while ₦${unpaidTotal.toLocaleString()} in scheduled obligations or defaults remain unresolved.`,
             };
         }
     } else if (openDefaults && openDefaults.length > 0) {
@@ -5727,7 +5760,7 @@ export async function leaveGroupSafely(groupId: string) {
         };
     }
 
-    const { error } = await supabase
+    const { error } = await db
         .from('group_members')
         .delete()
         .match({ group_id: groupId, user_id: currentUser.id });
@@ -5738,6 +5771,8 @@ export async function leaveGroupSafely(groupId: string) {
 
     revalidatePath('/dashboard');
     revalidatePath('/settings');
+    revalidatePath('/profile');
+    revalidatePath(`/groups/${groupId}`);
     return { success: true };
 }
 
@@ -6339,14 +6374,14 @@ export async function revokeOtherGuestSessions(values: {
 }
 
 export async function dismissRecoveryAlert() {
-    const supabase = createClient();
+    const db = createPrivilegedServerClient();
     const currentUser = await getCurrentUser();
     if (!currentUser) {
         return { error: 'Not signed in.' };
     }
 
     const nowISO = new Date().toISOString();
-    const { error } = await supabase
+    const { error } = await db
         .from('guest_sessions')
         .update({ recovery_notice_dismissed_at: nowISO })
         .eq('user_id', currentUser.id)

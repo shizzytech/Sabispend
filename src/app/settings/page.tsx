@@ -1,24 +1,39 @@
 import Header from '@/components/header';
-import { requireAuthUser } from '@/lib/auth/require-user';
+import { getCurrentUser } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { SettingsForm } from '@/components/settings-form';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 
-export default async function SettingsPage() {
-  const authUser = await requireAuthUser();
-  const supabase = createClient();
+type SettingsGroupRow = {
+  id: string;
+  name: string;
+  group_members?: Array<{ count?: number | null }>;
+};
 
-  const { data: user } = await supabase
+export default async function SettingsPage() {
+  const supabase = createClient();
+  const {
+    data: { user: authUser },
+  } = await supabase.auth.getUser();
+
+  if (!authUser) {
+    redirect('/profile');
+  }
+
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect('/link-account');
+  }
+
+  const { data: fullUser } = await supabase
     .from('users')
     .select('*')
-    .eq('auth_id', authUser.id)
+    .eq('id', user.id)
     .single();
-  
-  if (!user) {
-    // This can happen if the user hasn't visited the dashboard yet to create their user profile.
-    // Redirecting ensures the profile exists before managing settings.
+
+  if (!fullUser) {
     redirect('/dashboard');
   }
 
@@ -31,7 +46,7 @@ export default async function SettingsPage() {
         group_members ( count )
       )
     `)
-    .eq('user_id', user.id);
+    .eq('user_id', fullUser.id);
 
   if (error) {
     console.error("Error fetching user groups for settings:", error);
@@ -40,10 +55,9 @@ export default async function SettingsPage() {
   const userGroups = groupMemberships
     ?.map(gm => {
         // We expect groups to be an object, not an array here.
-        if (gm.groups && !Array.isArray(gm.groups)) {
-            const groupData = gm.groups;
-            // The count is nested inside an array returned by the aggregate function
-            const memberCount = (groupData.group_members[0] as any)?.count || 0;
+        const groupData = gm.groups as unknown as SettingsGroupRow | null;
+        if (groupData && !Array.isArray(groupData)) {
+            const memberCount = Number(groupData.group_members?.[0]?.count || 0);
             return {
                 id: groupData.id,
                 name: groupData.name,
@@ -72,10 +86,10 @@ export default async function SettingsPage() {
           <SettingsForm
             authUser={authUser}
             userGroups={userGroups}
-            userId={user.id}
-            initialDisplayName={user.display_name}
-            initialPhoneNumber={user.phone_number}
-            initialShareHistory={(user as { share_contribution_history?: boolean | null }).share_contribution_history ?? true}
+            userId={fullUser.id}
+            initialDisplayName={fullUser.display_name}
+            initialPhoneNumber={fullUser.phone_number}
+            initialShareHistory={(fullUser as { share_contribution_history?: boolean | null }).share_contribution_history ?? true}
           />
         </div>
       </main>

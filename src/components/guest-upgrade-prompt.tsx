@@ -28,9 +28,12 @@ export function GuestUpgradePrompt() {
                             </li>
                         </ul>
                     </div>
-                    <div className="flex-shrink-0">
+                    <div className="flex flex-col sm:flex-row lg:flex-col gap-2 flex-shrink-0">
                          <Button asChild size="lg">
                             <Link href="/login">Create Free Account</Link>
+                        </Button>
+                        <Button asChild variant="outline" size="lg">
+                            <Link href="/profile">Guest Profile &amp; Groups</Link>
                         </Button>
                     </div>
                 </div>

@@ -17,6 +17,7 @@ import type { Group } from '@/lib/definitions';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth/require-user';
 import { GuestUpgradePrompt } from '@/components/guest-upgrade-prompt';
+import { GuestGatedButton } from '@/components/full-account-required';
 import {
   GuestRecoveryManager,
   type ActiveRecoveryKeySummary,
@@ -479,14 +480,30 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
           </div>
 
           <div className="mt-8">
-            <div className="flex justify-between items-center mb-4">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
               <h2 className="font-headline text-2xl">Your Groups</h2>
-              <Button variant="outline" asChild>
-                <Link href="/groups/create">
-                  <PlusCircle className="mr-2 h-4 w-4" />
-                  New Group
-                </Link>
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {isGuest && (
+                  <Button variant="outline" asChild>
+                    <Link href="/profile">
+                      Guest Profile &amp; Leave Groups
+                    </Link>
+                  </Button>
+                )}
+                {isGuest ? (
+                  <GuestGatedButton variant="outline" featureName="Create a New Group">
+                    <PlusCircle className="mr-2 h-4 w-4" />
+                    New Group
+                  </GuestGatedButton>
+                ) : (
+                  <Button variant="outline" asChild>
+                    <Link href="/groups/create">
+                      <PlusCircle className="mr-2 h-4 w-4" />
+                      New Group
+                    </Link>
+                  </Button>
+                )}
+              </div>
             </div>
             {userGroups.length > 0 ? (
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -529,13 +546,24 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
             ) : (
               <div className="text-center py-10 border-2 border-dashed rounded-lg">
                 <h3 className="text-lg font-semibold">No groups yet.</h3>
-                <p className="text-muted-foreground mb-4">Create a group to start sharing costs with friends.</p>
-                <Button asChild>
-                  <Link href="/groups/create">
+                <p className="text-muted-foreground mb-4">
+                  {isGuest
+                    ? 'Join a group via an invite link, or complete full account setup to create your own group.'
+                    : 'Create a group to start sharing costs with friends.'}
+                </p>
+                {isGuest ? (
+                  <GuestGatedButton featureName="Create a New Group">
                     <PlusCircle className="mr-2 h-4 w-4" />
                     Create a Group
-                  </Link>
-                </Button>
+                  </GuestGatedButton>
+                ) : (
+                  <Button asChild>
+                    <Link href="/groups/create">
+                      <PlusCircle className="mr-2 h-4 w-4" />
+                      Create a Group
+                    </Link>
+                  </Button>
+                )}
               </div>
             )}
           </div>

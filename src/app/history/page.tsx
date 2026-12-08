@@ -11,12 +11,29 @@ import Link from 'next/link';
 import { List } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { requireUser } from '@/lib/auth/require-user';
+import { getCurrentSessionContext, requireUser } from '@/lib/auth/require-user';
 import { createClient } from '@/lib/supabase/server';
 import { getSplitPaidAmount, getSplitStatus, normalizeFundingType } from '@/lib/expenses/calculations';
+import { FullAccountRequiredCard } from '@/components/full-account-required';
 
 export default async function HistoryPage() {
   const user = await requireUser();
+  const sessionCtx = await getCurrentSessionContext();
+
+  if (sessionCtx?.authMethod !== 'supabase_auth') {
+    return (
+      <div className="flex min-h-screen w-full flex-col">
+        <Header />
+        <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col justify-center bg-background p-4 md:p-10">
+          <FullAccountRequiredCard
+            featureName="Full Transaction History"
+            description="Viewing your complete cross-group transaction ledger requires a full SabiSpend account. As a guest member, you can still see the groups you joined and leave from your Guest Profile."
+          />
+        </main>
+      </div>
+    );
+  }
+
   const supabase = createClient();
   const currentUserId = user.id;
 
