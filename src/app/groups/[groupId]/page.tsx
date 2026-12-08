@@ -550,6 +550,7 @@ export default async function GroupPage({
     id: string;
     user_id: string;
     group_id: string | null;
+    purpose?: string;
     delivery_channel: string;
     status: string;
     created_at: string;
@@ -625,9 +626,9 @@ export default async function GroupPage({
       isOwner
         ? supabase
             .from("member_verification_codes")
-            .select("id, user_id, group_id, delivery_channel, status, created_at, expires_at")
+            .select("id, user_id, group_id, purpose, delivery_channel, status, created_at, expires_at")
             .eq("group_id", params.groupId)
-            .eq("purpose", "update_payout_account")
+            .in("purpose", ["update_payout_account", "guest_account_recovery"])
             .eq("status", "pending_admin_dispatch")
             .is("consumed_at", null)
             .gt("expires_at", new Date().toISOString())

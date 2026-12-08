@@ -12,7 +12,7 @@ import Link from 'next/link';
 import { ChevronRight, Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { normalizePhoneForStorage } from '@/lib/phone';
-import { checkAccountDeletionBlocked, leaveGroupSafely } from '@/app/actions';
+import { checkAccountDeletionBlocked, leaveGroupSafely, registerMyPhoneNumber } from '@/app/actions';
 import { useRouter } from 'next/navigation';
 import type { User as AuthUser } from '@supabase/supabase-js';
 
@@ -55,6 +55,35 @@ export function SettingsForm({
   const handleSaveChanges = async () => {
     setIsSaving(true);
     const normalizedPhone = normalizePhoneForStorage(phoneNumber);
+    const normalizedInitial = normalizePhoneForStorage(initialPhoneNumber);
+    const isChangingPhone = Boolean(normalizedInitial && normalizedPhone && normalizedPhone !== normalizedInitial);
+
+    if (isChangingPhone && normalizedPhone) {
+      const phoneRes = await registerMyPhoneNumber(normalizedPhone, undefined, {
+        currentPhoneNumber: initialPhoneNumber || undefined,
+      });
+      if (phoneRes?.error) {
+        setIsSaving(false);
+        toast({
+          variant: 'destructive',
+          title: 'Phone verification required',
+          description: phoneRes.error,
+        });
+        return;
+      }
+    } else if (!normalizedInitial && normalizedPhone) {
+      const phoneRes = await registerMyPhoneNumber(normalizedPhone);
+      if (phoneRes?.error) {
+        setIsSaving(false);
+        toast({
+          variant: 'destructive',
+          title: 'Could not register phone number',
+          description: phoneRes.error,
+        });
+        return;
+      }
+    }
+
     const { error: authError } = await supabase.auth.updateUser({
       data: {
         full_name: name,
@@ -62,12 +91,11 @@ export function SettingsForm({
       }
     });
     
-    // Also update the user display_name, phone_number, and history consent
+    // Also update the user display_name and history consent (phone_number is managed securely via registerMyPhoneNumber)
     let { error: userError } = await supabase
         .from('users')
         .update({
           display_name: name,
-          phone_number: normalizedPhone,
           share_contribution_history: shareHistory,
         })
         .eq('auth_id', authUser.id);
@@ -77,7 +105,6 @@ export function SettingsForm({
         .from('users')
         .update({
           display_name: name,
-          phone_number: normalizedPhone,
         })
         .eq('auth_id', authUser.id);
       userError = retry.error;

@@ -12,10 +12,20 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowDownLeft, ArrowUpRight, PlusCircle, ArrowRight } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
+import { createPrivilegedServerClient } from '@/lib/supabase/admin';
 import type { Group } from '@/lib/definitions';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth/require-user';
 import { GuestUpgradePrompt } from '@/components/guest-upgrade-prompt';
+import {
+  GuestRecoveryManager,
+  type ActiveRecoveryKeySummary,
+  type SecurityAuditLogItem,
+} from '@/components/guest-recovery-manager';
+import {
+  RecoverySecurityBanner,
+  type RecoverySessionEvent,
+} from '@/components/recovery-security-banner';
 import { Badge } from '@/components/ui/badge';
 import { getSplitRemainingAmount, normalizeFundingType } from '@/lib/expenses/calculations';
 import { getFrequencyLabel, getFrequencyNoun, type RotationalFrequency } from '@/lib/rotational/schedule';
@@ -66,6 +76,77 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
   // All subsequent queries use the canonical user ID.
   const currentUserId = user.id;
   const currentUserName = user.display_name || 'Friend';
+
+  const privilegedDb = createPrivilegedServerClient();
+  let activeRecoveryKey: ActiveRecoveryKeySummary | null = null;
+  let activeSessionCount = 1;
+  let unacknowledgedRecoveries: RecoverySessionEvent[] = [];
+  let securityAuditLogs: SecurityAuditLogItem[] = [];
+
+  const [sessionRes, auditRes] = await Promise.all([
+    privilegedDb
+      .from('guest_sessions')
+      .select('id, created_at, device_label, recovery_source, recovery_notice_dismissed_at')
+      .eq('user_id', currentUserId)
+      .is('revoked_at', null)
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false }),
+    privilegedDb
+      .from('security_audit_logs')
+      .select('id, event_type, created_at')
+      .eq('user_id', currentUserId)
+      .order('created_at', { ascending: false })
+      .limit(8),
+  ]);
+
+  if (!auditRes.error && Array.isArray(auditRes.data)) {
+    securityAuditLogs = auditRes.data as SecurityAuditLogItem[];
+  }
+
+  if (!sessionRes.error && Array.isArray(sessionRes.data)) {
+    activeSessionCount = Math.max(1, sessionRes.data.length);
+    unacknowledgedRecoveries = (sessionRes.data as Array<{
+      id: string;
+      created_at: string;
+      device_label?: string | null;
+      recovery_source?: string | null;
+      recovery_notice_dismissed_at?: string | null;
+    }>)
+      .filter((s) => s.recovery_source === 'recovery_link' && !s.recovery_notice_dismissed_at)
+      .map((s) => ({
+        id: s.id,
+        created_at: s.created_at,
+        device_label: s.device_label,
+      }));
+  }
+
+  if (isGuest) {
+    const extRes = await privilegedDb
+      .from('guest_recovery_credentials')
+      .select('id, token_prefix, created_at, last_used_at, expires_at, failed_attempts')
+      .eq('user_id', currentUserId)
+      .is('revoked_at', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    let recRow = extRes.data as ActiveRecoveryKeySummary | null;
+    if (extRes.error && (extRes.error.code === '42703' || extRes.error.code === 'PGRST204')) {
+      const baseRes = await privilegedDb
+        .from('guest_recovery_credentials')
+        .select('id, created_at, last_used_at, expires_at, failed_attempts')
+        .eq('user_id', currentUserId)
+        .is('revoked_at', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      recRow = (baseRes.data as ActiveRecoveryKeySummary | null) || null;
+    }
+
+    if (recRow) {
+      activeRecoveryKey = recRow;
+    }
+  }
 
   // Fetch groups the user is a member of
   const { data: groupMemberships } = await supabase
@@ -289,7 +370,15 @@ export default async function Dashboard({ searchParams }: { searchParams?: { [ke
       <Header />
       <main className="flex min-h-[calc(100vh-4rem)] flex-1 flex-col gap-4 bg-background p-4 md:gap-8 md:p-10">
         <div className="container mx-auto">
+          <RecoverySecurityBanner recoveries={unacknowledgedRecoveries} />
           {isGuest && <GuestUpgradePrompt />}
+          {isGuest && (
+            <GuestRecoveryManager
+              activeRecoveryKey={activeRecoveryKey}
+              activeSessionCount={activeSessionCount}
+              securityAuditLogs={securityAuditLogs}
+            />
+          )}
           <div className="mb-8">
             <h1 className="font-headline text-3xl md:text-4xl">
               Hello, {currentUserName.split(' ')[0] || 'Friend'}!

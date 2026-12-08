@@ -7,15 +7,19 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { AlertCircle, Loader2, Chrome, Mail } from 'lucide-react';
+import { AlertCircle, Loader2, Chrome, Mail, Smartphone } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { GuestRecoveryCard } from '@/components/guest-recovery-card';
 
 export default function AuthFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const callbackError = searchParams.get('error');
+  const initialMode = searchParams.get('mode');
   
-  const [view, setView] = useState<'sign-in' | 'create-profile-options' | 'create-profile-email'>('sign-in');
+  const [view, setView] = useState<'sign-in' | 'create-profile-options' | 'create-profile-email' | 'guest-recovery'>(
+    initialMode === 'recover' ? 'guest-recovery' : 'sign-in'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
@@ -235,10 +239,16 @@ export default function AuthFormContent() {
     <div className="w-full max-w-sm space-y-6">
       <div className="text-center">
         <h1 className="text-3xl font-headline text-foreground">
-          {view === 'sign-in' ? 'Welcome Back' : 'Create Your Profile'}
+          {view === 'sign-in'
+            ? 'Welcome Back'
+            : view === 'guest-recovery'
+            ? 'Recover Existing Account'
+            : 'Create Your Profile'}
         </h1>
         <p className="text-muted-foreground mt-2">
-          Sign in to create and manage groups.
+          {view === 'guest-recovery'
+            ? 'Re-authenticate your existing guest profile on this device.'
+            : 'Sign in to create and manage groups.'}
         </p>
       </div>
 
@@ -260,14 +270,31 @@ export default function AuthFormContent() {
       {view === 'sign-in' && signInView}
       {view === 'create-profile-options' && createProfileOptionsView}
       {view === 'create-profile-email' && createProfileEmailView}
+      {view === 'guest-recovery' && <GuestRecoveryCard mode="recover" />}
 
       {view === 'sign-in' ? (
-        <p className="px-8 text-center text-sm text-muted-foreground">
-          Don't have a profile?{' '}
-          <button onClick={() => { setView('create-profile-options'); setError(''); setMessage(''); }} className="underline hover:text-primary disabled:cursor-not-allowed" disabled={loading}>
-            Create one
-          </button>
-        </p>
+        <div className="space-y-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full"
+            disabled={loading}
+            onClick={() => {
+              setView('guest-recovery');
+              setError('');
+              setMessage('');
+            }}
+          >
+            <Smartphone className="mr-2 h-4 w-4" />
+            Recover Existing Account (Link or Phone)
+          </Button>
+          <p className="px-8 text-center text-sm text-muted-foreground">
+            Don't have a profile?{' '}
+            <button onClick={() => { setView('create-profile-options'); setError(''); setMessage(''); }} className="underline hover:text-primary disabled:cursor-not-allowed" disabled={loading}>
+              Create one
+            </button>
+          </p>
+        </div>
       ) : (
         <p className="px-8 text-center text-sm text-muted-foreground">
           Already have a profile?{' '}

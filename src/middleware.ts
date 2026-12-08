@@ -8,8 +8,27 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Always allow public routes
-  if (pathname === '/' || pathname === '/login' || pathname.startsWith('/join/')) {
+  // Enforce strict privacy & referrer isolation on recovery URLs
+  if (pathname.startsWith('/recover')) {
+    const response = NextResponse.next();
+    response.headers.set('Referrer-Policy', 'no-referrer');
+    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    response.headers.set('X-Content-Type-Options', 'nosniff');
+    return response;
+  }
+
+  // Always allow public, auth, invite, and linking routes without modifying session cookies
+  if (
+    pathname === '/' ||
+    pathname === '/login' ||
+    pathname === '/link-account' ||
+    pathname.startsWith('/join/') ||
+    pathname.startsWith('/i/') ||
+    pathname.startsWith('/invite/') ||
+    pathname.startsWith('/decline/') ||
+    pathname.startsWith('/guarantor/')
+  ) {
     return NextResponse.next();
   }
 

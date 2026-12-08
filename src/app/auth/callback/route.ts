@@ -18,10 +18,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${origin}/login?error=Could not authenticate user`);
   }
   
-  // At this point, the user is authenticated and the session is set in the cookies.
-  // To be extra safe, we can call getCurrentUser here to ensure the profile
-  // is created or linked before redirecting to a page that needs it.
-  await getCurrentUser();
+  // Check whether this Supabase Auth login already resolves to a permanent SabiSpend profile.
+  // If not, send the user to /link-account so they can recover an existing guest record safely.
+  const linkedProfile = await getCurrentUser();
+  if (!linkedProfile) {
+    return NextResponse.redirect(`${origin}/link-account`);
+  }
 
   return NextResponse.redirect(`${origin}/auth/success`);
 }

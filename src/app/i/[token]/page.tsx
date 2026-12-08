@@ -57,21 +57,33 @@ export default async function UniversalInvitePage({ params }: { params: { token:
       );
     }
   
-  // Handle already used invites
+  // Handle already used / inactive direct invites without reopening the invite
   if (invite.status !== 'active') {
+      const isAccepted = invite.status === 'accepted';
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 text-center">
-            <Card className="w-full max-w-sm">
+            <Card className="w-full max-w-md">
                 <CardHeader>
-                    <CardTitle>This invite has already been used</CardTitle>
+                    <CardTitle>
+                      {isAccepted ? 'This invitation has already been accepted' : 'This invite is no longer active'}
+                    </CardTitle>
                 </CardHeader>
-                <CardContent>
-                    <p className="text-muted-foreground">
-                        This invitation has already been {invite.status}.
+                <CardContent className="space-y-4">
+                    <p className="text-sm text-muted-foreground">
+                        {isAccepted
+                          ? 'This invitation has already been accepted. If you are trying to access your existing SabiSpend account on this device, recover your account here.'
+                          : `This invitation has already been ${invite.status}.`}
                     </p>
-                    <Button asChild className="mt-6 w-full">
-                        <Link href="/dashboard">Go to Dashboard</Link>
-                    </Button>
+                    <div className="flex flex-col gap-2 pt-2">
+                        {isAccepted && (
+                          <Button asChild className="w-full">
+                              <Link href="/login?mode=recover">Recover Your Account</Link>
+                          </Button>
+                        )}
+                        <Button asChild variant={isAccepted ? 'outline' : 'default'} className="w-full">
+                            <Link href="/dashboard">Go to Dashboard</Link>
+                        </Button>
+                    </div>
                 </CardContent>
             </Card>
         </div>

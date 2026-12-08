@@ -2,11 +2,30 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import { createPrivilegedServerClient } from '@/lib/supabase/admin';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
-import { getCurrentUser, requireAuthUser } from '@/lib/auth/require-user';
+import {
+    getCurrentSessionContext,
+    getCurrentUser,
+    requireAuthUser,
+} from '@/lib/auth/require-user';
+import {
+    clearRecoveryAttempts,
+    computePhoneLookupHashes,
+    createGuestDeviceSession,
+    extractRecoveryTokenFromInput,
+    findExistingUserByPhone,
+    generateRecoverySecret,
+    hashRecoveryKey,
+    isRecoveryRateLimited,
+    logSecurityAuditEvent,
+    recordFailedRecoveryAttempt,
+    revokeAllOtherGuestSessions,
+    revokeCurrentGuestSession,
+} from '@/lib/auth/guest-identity';
 import { isGroupAdmin } from '@/lib/auth/group-admin';
 import { getSplitPaidAmount, getSplitRemainingAmount, normalizeFundingType } from '@/lib/expenses/calculations';
 import { computeRoundDates, type RotationalFrequency } from '@/lib/rotational/schedule';
@@ -20,21 +39,78 @@ import { createServerClient } from '@supabase/ssr';
 
 const MAX_GROUP_MEMBERS = 100;
 
-export async function registerMyPhoneNumber(phoneNumber: string, groupId?: string) {
+export async function registerMyPhoneNumber(
+    phoneNumber: string,
+    groupId?: string,
+    verification?: {
+        currentPhoneNumber?: string;
+        otpCode?: string;
+    }
+) {
     const supabase = createClient();
-    const currentUser = await getCurrentUser();
+    const sessionCtx = await getCurrentSessionContext();
+    const currentUser = sessionCtx?.user;
     if (!currentUser) {
         return { error: 'Please sign in or join a group first.' };
     }
 
-    const normalizedPhone = normalizePhoneForStorage(phoneNumber);
-    if (!normalizedPhone || normalizedPhone.replace(/\D/g, '').length < 7) {
+    const lookup = computePhoneLookupHashes(phoneNumber);
+    if (!lookup || lookup.canonicalPhone.replace(/\D/g, '').length < 7) {
         return { error: 'Please enter a valid WhatsApp phone number.' };
+    }
+
+    // Changing an already-registered phone number requires additional verification
+    if (currentUser.phone_number && currentUser.phone_hash !== lookup.canonicalHash) {
+        const { matchesRegisteredPhone } = await import('@/lib/security/payout-crypto');
+        if (
+            !matchesRegisteredPhone(
+                verification?.currentPhoneNumber || '',
+                currentUser.phone_number,
+                currentUser.phone_hash
+            )
+        ) {
+            return {
+                requiresVerification: true,
+                error:
+                    'Changing your registered phone number requires confirming your current registered phone number first.',
+            };
+        }
+
+        if (sessionCtx.authMethod !== 'supabase_auth') {
+            const otpResult = await verifyAndConsumeVerificationChallenge(supabase, {
+                userId: currentUser.id,
+                purpose: 'change_phone_number',
+                submittedOtp: verification?.otpCode || '',
+            });
+            if (!otpResult.ok) {
+                return {
+                    requiresVerification: true,
+                    error: otpResult.error,
+                };
+            }
+        }
+    }
+
+    const { data: existingOther } = await supabase
+        .from('users')
+        .select('id')
+        .eq('phone_hash', lookup.canonicalHash)
+        .neq('id', currentUser.id)
+        .maybeSingle();
+
+    if (existingOther) {
+        return {
+            error:
+                'This WhatsApp number is already associated with another SabiSpend profile. Use Account Recovery if you want to access that account.',
+        };
     }
 
     const { error } = await supabase
         .from('users')
-        .update({ phone_number: normalizedPhone })
+        .update({
+            phone_number: lookup.canonicalPhone,
+            phone_hash: lookup.canonicalHash,
+        })
         .eq('id', currentUser.id);
 
     if (error) {
@@ -45,7 +121,7 @@ export async function registerMyPhoneNumber(phoneNumber: string, groupId?: strin
     const { data: { user: authUser } } = await supabase.auth.getUser();
     if (authUser) {
         await supabase.auth.updateUser({
-            data: { phone_number: normalizedPhone },
+            data: { phone_number: lookup.canonicalPhone },
         });
     }
 
@@ -53,11 +129,13 @@ export async function registerMyPhoneNumber(phoneNumber: string, groupId?: strin
         revalidatePath(`/groups/${groupId}`);
     }
     revalidatePath('/settings');
-    return { success: true, phoneNumber: normalizedPhone };
+    return { success: true, phoneNumber: lookup.canonicalPhone };
 }
 
 export async function logout() {
   const supabase = createClient();
+  const cookieStore = await cookies();
+  await revokeCurrentGuestSession(supabase, cookieStore);
   await supabase.auth.signOut();
   redirect('/login');
 }
@@ -299,20 +377,14 @@ export async function inviteMember(formData: FormData) {
         return { error: 'Group not found.' };
     }
 
-    const normalizedPhone = normalizePhoneForStorage(phone);
-    const phoneHash = crypto.createHash('sha256').update(phone).digest('hex');
-    let { data: user } = await supabase
-        .from('users')
-        .select('id, display_name, phone_number')
-        .eq('phone_hash', phoneHash)
-        .maybeSingle();
-
-    if (user && !user.phone_number && normalizedPhone) {
-        await supabase
-            .from('users')
-            .update({ phone_number: normalizedPhone })
-            .eq('id', user.id);
+    const lookup = computePhoneLookupHashes(phone);
+    if (!lookup) {
+        return { error: 'Please enter a valid phone number for this invite.' };
     }
+    const normalizedPhone = lookup.canonicalPhone;
+    const phoneHash = lookup.canonicalHash;
+    let user: { id: string; display_name: string | null; phone_number: string | null } | null =
+        await findExistingUserByPhone(supabase, phone);
 
     if (!user) {
         // RLS policy likely forbids authenticated users from creating user profiles.
@@ -407,9 +479,15 @@ export async function inviteMember(formData: FormData) {
     return { success: true };
 }
 
-export async function joinGroup(values: { phoneNumber: string, token: string }) {
+export async function joinGroup(values: {
+    phoneNumber: string;
+    token: string;
+    recoveryTokenOrUrl?: string;
+    otpCode?: string;
+}) {
     const supabase = createClient();
-    const cookieStore = cookies();
+    const db = createPrivilegedServerClient();
+    const cookieStore = await cookies();
     
     const { data: invite, error: inviteError } = await supabase
         .from('invites')
@@ -437,36 +515,156 @@ export async function joinGroup(values: { phoneNumber: string, token: string }) 
         return { error: 'This group has reached the maximum number of members.' };
     }
 
-    const normalizedJoinPhone = normalizePhoneForStorage(values.phoneNumber);
-    const phoneHash = crypto.createHash('sha256').update(values.phoneNumber).digest('hex');
-    let { data: user } = await supabase
-        .from('users')
-        .select('id, phone_number')
-        .eq('phone_hash', phoneHash)
-        .maybeSingle();
-    
-    if (user && !user.phone_number && normalizedJoinPhone) {
-        await supabase
-            .from('users')
-            .update({ phone_number: normalizedJoinPhone })
-            .eq('id', user.id);
+    const lookup = computePhoneLookupHashes(values.phoneNumber);
+    if (!lookup || lookup.canonicalPhone.replace(/\D/g, '').length < 7) {
+        return { error: 'Please enter a valid phone number.' };
     }
+    const normalizedJoinPhone = lookup.canonicalPhone;
+    const phoneHash = lookup.canonicalHash;
+
+    let user = await findExistingUserByPhone(db, values.phoneNumber);
+    const isNewlyCreatedUser = !user;
 
     if (!user) {
-        const { data: newUser, error: userError } = await supabase
+        const { data: newUser, error: userError } = await db
             .from('users')
             .insert({ phone_hash: phoneHash, phone_number: normalizedJoinPhone })
-            .select('id, phone_number')
+            .select('id, auth_id, display_name, phone_hash, phone_number, avatar_url')
             .single();
         
         if (userError || !newUser) {
             console.error("Error creating user:", userError);
-            return { error: "We couldnâ€™t find your profile right now. Please try again." };
+            return { error: "We couldnÃ¢â‚¬â„¢t find your profile right now. Please try again." };
         }
         user = newUser;
     }
-    
-    cookieStore.set('user_id', user.id, { path: '/', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
+
+    if (user.auth_id) {
+        // Upgraded accounts must sign in with Supabase Auth rather than creating/using an unlinked cookie session.
+        const {
+            data: { user: authUser },
+        } = await supabase.auth.getUser();
+        if (!authUser || authUser.id !== user.auth_id) {
+            return {
+                requiresSignIn: true,
+                error:
+                    'This phone number is linked to an existing registered SabiSpend account. Please sign in on /login first before joining.',
+            };
+        }
+    } else if (isNewlyCreatedUser) {
+        await createGuestDeviceSession(db, cookieStore, user.id, {
+            recoverySource: 'invite',
+        });
+    } else {
+        // Existing guest account matched: require valid session or explicit verification before joining
+        const sessionCtx = await getCurrentSessionContext();
+        const hasValidMatchingSession = sessionCtx?.user.id === user.id;
+
+        if (!hasValidMatchingSession) {
+            if (values.recoveryTokenOrUrl) {
+                const rl = isRecoveryRateLimited(cookieStore);
+                if (rl.limited) {
+                    return {
+                        requiresVerification: true,
+                        error: `Too many recovery attempts. Please wait ${rl.remainingMinutes} minute(s) and try again.`,
+                    };
+                }
+
+                const recToken = extractRecoveryTokenFromInput(values.recoveryTokenOrUrl);
+                if (!recToken) {
+                    recordFailedRecoveryAttempt(cookieStore);
+                    return {
+                        requiresVerification: true,
+                        error: GENERIC_RECOVERY_ERROR,
+                    };
+                }
+
+                const tokenHash = hashRecoveryKey(recToken);
+                const { data: credRow } = await db
+                    .from('guest_recovery_credentials')
+                    .select('id, user_id, revoked_at, expires_at, failed_attempts')
+                    .eq('token_hash', tokenHash)
+                    .maybeSingle();
+
+                const failedCount = Number(credRow?.failed_attempts || 0);
+                const isRevoked = Boolean(credRow?.revoked_at);
+                const isExpired = Boolean(
+                    credRow?.expires_at && new Date(credRow.expires_at).getTime() < Date.now()
+                );
+
+                if (
+                    !credRow ||
+                    credRow.user_id !== user.id ||
+                    isRevoked ||
+                    isExpired ||
+                    failedCount >= MAX_CREDENTIAL_FAILED_ATTEMPTS
+                ) {
+                    recordFailedRecoveryAttempt(cookieStore);
+                    if (credRow?.id) {
+                        await db
+                            .from('guest_recovery_credentials')
+                            .update({
+                                failed_attempts: failedCount + 1,
+                                updated_at: new Date().toISOString(),
+                            })
+                            .eq('id', credRow.id);
+                    }
+                    return {
+                        requiresVerification: true,
+                        error:
+                            'That recovery link could not be verified for this phone number. Check your saved link or request a verification code.',
+                    };
+                }
+
+                clearRecoveryAttempts(cookieStore);
+                const nowISO = new Date().toISOString();
+                const issued = await createGuestDeviceSession(db, cookieStore, user.id, {
+                    recoverySource: 'recovery_link',
+                });
+                await db
+                    .from('guest_recovery_credentials')
+                    .update({
+                        failed_attempts: 0,
+                        last_used_at: nowISO,
+                        updated_at: nowISO,
+                    })
+                    .eq('id', credRow.id);
+                await logSecurityAuditEvent(db, {
+                    userId: user.id,
+                    eventType: 'recovery_link_redeemed',
+                    sessionId: issued.sessionId,
+                    metadata: { context: 'group_invite_join', group_id: groupId },
+                });
+            } else if (values.otpCode) {
+                const verified = await verifyAndConsumeVerificationChallenge(db, {
+                    userId: user.id,
+                    purpose: 'guest_account_recovery',
+                    submittedOtp: values.otpCode,
+                });
+                if (!verified.ok) {
+                    return {
+                        requiresVerification: true,
+                        error: verified.error,
+                    };
+                }
+                const issued = await createGuestDeviceSession(db, cookieStore, user.id, {
+                    recoverySource: 'phone_otp',
+                });
+                await logSecurityAuditEvent(db, {
+                    userId: user.id,
+                    eventType: 'guest_otp_recovery_redeemed',
+                    sessionId: issued.sessionId,
+                    metadata: { context: 'group_invite_join', group_id: groupId },
+                });
+            } else {
+                return {
+                    requiresVerification: true,
+                    message:
+                        'We found an existing SabiSpend account for this phone number. Verify your identity with a saved recovery link or a verification code before joining this group.',
+                };
+            }
+        }
+    }
 
     const { data: existingMember } = await supabase
         .from('group_members')
@@ -505,7 +703,7 @@ export async function joinGroup(values: { phoneNumber: string, token: string }) 
 
 export async function acceptInvite(token: string) {
     const supabase = createClient();
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
 
     const { data: invite, error: inviteError } = await supabase
         .from('invites')
@@ -565,7 +763,7 @@ export async function acceptInvite(token: string) {
         console.error('Error updating invite status:', updateError);
     }
     
-    cookieStore.set('user_id', invite.target_user_id, { path: '/', httpOnly: true, maxAge: 60 * 60 * 24 * 365 });
+    await createGuestDeviceSession(supabase, cookieStore, invite.target_user_id);
 
     revalidatePath(`/groups/${invite.group_id}`);
     
@@ -825,7 +1023,7 @@ export async function recordMemberPayment(values: RecordMemberPaymentValues) {
     const remaining = getSplitRemainingAmount(split);
 
     if (values.amount > remaining + 0.01) {
-        return { error: `Amount exceeds remaining balance (₦${remaining.toLocaleString()}).` };
+        return { error: `Amount exceeds remaining balance (â‚¦${remaining.toLocaleString()}).` };
     }
 
     const { error: paymentError } = await supabase
@@ -991,13 +1189,13 @@ export async function recordProviderPayment(values: RecordProviderPaymentValues)
 
     if (values.amount > remainingGroupFunds + 0.01) {
         return {
-            error: `Cannot pay more than remaining collected group funds (₦${remainingGroupFunds.toLocaleString()}).`,
+            error: `Cannot pay more than remaining collected group funds (â‚¦${remainingGroupFunds.toLocaleString()}).`,
         };
     }
 
     if (values.amount > remainingBillBalance + 0.01) {
         return {
-            error: `Payment exceeds remaining bill balance (₦${remainingBillBalance.toLocaleString()}).`,
+            error: `Payment exceeds remaining bill balance (â‚¦${remainingBillBalance.toLocaleString()}).`,
         };
     }
 
@@ -1093,7 +1291,7 @@ export async function saveRotationalOrder(groupId: string, orderedUserIds: strin
             });
             if (!check.eligible) {
                 return {
-                    error: `Position #${idx + 1} cannot be assigned yet: ${check.reason} Move members with verified history into positions #1–#${earlyCutoff} or change the early-position rule.`,
+                    error: `Position #${idx + 1} cannot be assigned yet: ${check.reason} Move members with verified history into positions #1â€“#${earlyCutoff} or change the early-position rule.`,
                 };
             }
         }
@@ -1306,7 +1504,7 @@ export async function startRotationalCycle(groupId: string) {
         ).length;
         if (missingDepositCount > 0) {
             return {
-                error: `${missingDepositCount} member(s) still need their ₦${requiredDeposit.toLocaleString()} commitment deposit verified as held before activation.`,
+                error: `${missingDepositCount} member(s) still need their â‚¦${requiredDeposit.toLocaleString()} commitment deposit verified as held before activation.`,
             };
         }
     }
@@ -1346,7 +1544,7 @@ export async function startRotationalCycle(groupId: string) {
         if (failingSlots.length > 0) {
             const slotList = failingSlots.map((s) => `#${s.slot_order}`).join(', ');
             return {
-                error: `Early position(s) ${slotList} do not yet meet the group's early-collection rule (${earlyPolicy.replace(/_/g, ' ')} for #1–#${earlyCutoff}).`,
+                error: `Early position(s) ${slotList} do not yet meet the group's early-collection rule (${earlyPolicy.replace(/_/g, ' ')} for #1â€“#${earlyCutoff}).`,
             };
         }
     }
@@ -1538,6 +1736,8 @@ export async function changeActiveRotationalOrder(values: {
     return { success: true };
 }
 
+
+
 export async function submitRotationalPaymentClaim(values: {
     contributionId: string;
     groupId: string;
@@ -1576,7 +1776,7 @@ export async function submitRotationalPaymentClaim(values: {
     }
 
     if (values.amount > remaining + 0.01) {
-        return { error: `Claimed amount exceeds your remaining balance (₦${remaining.toLocaleString()}).` };
+        return { error: `Claimed amount exceeds your remaining balance (â‚¦${remaining.toLocaleString()}).` };
     }
 
     const { error: claimError } = await supabase.from('rotational_payment_claims').insert({
@@ -1767,7 +1967,7 @@ export async function reviewRotationalPaymentClaim(values: {
         return { success: true };
     }
 
-    // Confirm decision â€” verify remaining balance and atomically claim status lock so payments are never double-counted
+    // Confirm decision Ã¢â‚¬â€ verify remaining balance and atomically claim status lock so payments are never double-counted
     const [{ data: contrib }, { data: confirmedBefore }] = await Promise.all([
         supabase
             .from('rotational_contributions')
@@ -1795,7 +1995,7 @@ export async function reviewRotationalPaymentClaim(values: {
     }
     if (Number(claim.amount) > remainingBefore + 0.01) {
         return {
-            error: `Claim amount (₦${Number(claim.amount).toLocaleString()}) exceeds remaining balance (₦${remainingBefore.toLocaleString()}).`,
+            error: `Claim amount (â‚¦${Number(claim.amount).toLocaleString()}) exceeds remaining balance (â‚¦${remainingBefore.toLocaleString()}).`,
         };
     }
 
@@ -1901,7 +2101,7 @@ export async function recordRotationalContribution(values: {
             : Number(contrib.amount_paid || 0);
     const remaining = Math.max(0, Number(contrib.amount_due) - ledgerPaid);
     if (values.amount > remaining + 0.01) {
-        return { error: `Amount exceeds remaining balance (₦${remaining.toLocaleString()}).` };
+        return { error: `Amount exceeds remaining balance (â‚¦${remaining.toLocaleString()}).` };
     }
 
     const nowISO = new Date().toISOString();
@@ -1984,7 +2184,7 @@ export async function recordRotationalContribution(values: {
             cycle_id: contrib.cycle_id,
             group_id: values.groupId,
             changed_by: currentUser.id,
-            reason: `[VERIFIED CONTRIBUTION] Round #${round?.round_number ?? ''} · ₦${values.amount.toLocaleString()} (${fundingSource.replace(/_/g, ' ')}) · Ref: ${refText}`,
+            reason: `[VERIFIED CONTRIBUTION] Round #${round?.round_number ?? ''} Â· â‚¦${values.amount.toLocaleString()} (${fundingSource.replace(/_/g, ' ')}) Â· Ref: ${refText}`,
             previous_order: [],
             new_order: [],
         });
@@ -2050,7 +2250,7 @@ export async function payoutRotationalRound(values: {
     if (requireFullCollection && isUnderfunded) {
         const shortfall = Math.max(0, Number(round.expected_total) - totalCollected);
         return {
-            error: `Collection Shortfall – Payout Blocked: Collected ₦${totalCollected.toLocaleString()} of ₦${Number(round.expected_total).toLocaleString()} (₦${shortfall.toLocaleString()} shortfall). An underfunded payout cannot be authorized.`,
+            error: `Collection Shortfall â€“ Payout Blocked: Collected â‚¦${totalCollected.toLocaleString()} of â‚¦${Number(round.expected_total).toLocaleString()} (â‚¦${shortfall.toLocaleString()} shortfall). An underfunded payout cannot be authorized.`,
         };
     }
     if (!requireFullCollection && totalCollected <= 0.01) {
@@ -2077,12 +2277,12 @@ export async function payoutRotationalRound(values: {
     }
     if (amountPaid > Number(round.expected_total) + 0.01) {
         return {
-            error: `Amount paid (₦${amountPaid.toLocaleString()}) cannot exceed the authorized round pool (₦${Number(round.expected_total).toLocaleString()}).`,
+            error: `Amount paid (â‚¦${amountPaid.toLocaleString()}) cannot exceed the authorized round pool (â‚¦${Number(round.expected_total).toLocaleString()}).`,
         };
     }
     if (amountPaid > totalCollected + 0.01) {
         return {
-            error: `Amount paid (₦${amountPaid.toLocaleString()}) cannot exceed the collected amount (₦${totalCollected.toLocaleString()}).`,
+            error: `Amount paid (â‚¦${amountPaid.toLocaleString()}) cannot exceed the collected amount (â‚¦${totalCollected.toLocaleString()}).`,
         };
     }
 
@@ -2160,7 +2360,7 @@ export async function payoutRotationalRound(values: {
             cycle_id: round.cycle_id,
             group_id: values.groupId,
             changed_by: currentUser.id,
-            reason: `[UNDERFUNDED PAYOUT EXCEPTION] Round #${round.round_number} authorized for ₦${amountPaid.toLocaleString()} from ₦${totalCollected.toLocaleString()} verified funds. Exception Note: ${values.reference?.trim() || ''}`,
+            reason: `[UNDERFUNDED PAYOUT EXCEPTION] Round #${round.round_number} authorized for â‚¦${amountPaid.toLocaleString()} from â‚¦${totalCollected.toLocaleString()} verified funds. Exception Note: ${values.reference?.trim() || ''}`,
             previous_order: [],
             new_order: [],
         });
@@ -2267,7 +2467,7 @@ export async function closeRotationalCycle(groupId: string) {
             0
         );
         return {
-            error: `Cannot close cycle: ₦${unpaidSum.toLocaleString()} across ${unpaidObligations.length} contribution obligation(s) remains unpaid.`,
+            error: `Cannot close cycle: â‚¦${unpaidSum.toLocaleString()} across ${unpaidObligations.length} contribution obligation(s) remains unpaid.`,
         };
     }
 
@@ -2284,7 +2484,7 @@ export async function closeRotationalCycle(groupId: string) {
     );
     if (Number(cycle.commitment_deposit_amount || 0) > 0 && unreturnedDeposits > 0.01) {
         return {
-            error: `Return held commitment deposits (₦${unreturnedDeposits.toLocaleString()} remaining) before closing the cycle.`,
+            error: `Return held commitment deposits (â‚¦${unreturnedDeposits.toLocaleString()} remaining) before closing the cycle.`,
         };
     }
 
@@ -2419,14 +2619,14 @@ export async function replaceRotationalMember(values: {
                 values.previousContributionsSettlement.trim().length < 8)
         ) {
             return {
-                error: `Situation A requires documenting how the outgoing member's prior ₦${totalPreviouslyPaid.toLocaleString()} contribution(s) will be settled.`,
+                error: `Situation A requires documenting how the outgoing member's prior â‚¦${totalPreviouslyPaid.toLocaleString()} contribution(s) will be settled.`,
             };
         }
     } else {
         // Situation B: Outgoing member HAS ALREADY collected
         if (totalRemainingObligation > 0 && !values.acceptPostPayoutTransfer) {
             return {
-                error: `Situation B: Outgoing member already collected their payout and owes ₦${totalRemainingObligation.toLocaleString()}. Confirm how future responsibilities vs existing debt are handled before proceeding.`,
+                error: `Situation B: Outgoing member already collected their payout and owes â‚¦${totalRemainingObligation.toLocaleString()}. Confirm how future responsibilities vs existing debt are handled before proceeding.`,
             };
         }
     }
@@ -2512,20 +2712,20 @@ export async function replaceRotationalMember(values: {
     }));
 
     const situationLabel = outgoingSlot.has_collected
-        ? `Situation B (Already Collected · ${
+        ? `Situation B (Already Collected Â· ${
               postPayoutScope === 'agreed_full_transfer'
                   ? 'Agreed Debt Transfer'
-                  : `Future Rounds Only — ₦${preservedDebtAmount.toLocaleString()} preserved on outgoing member`
+                  : `Future Rounds Only â€” â‚¦${preservedDebtAmount.toLocaleString()} preserved on outgoing member`
           })`
-        : `Situation A (Not Yet Collected · Prior Contributions: ${
-              values.previousContributionsSettlement?.trim() || `₦${totalPreviouslyPaid.toLocaleString()} recorded`
+        : `Situation A (Not Yet Collected Â· Prior Contributions: ${
+              values.previousContributionsSettlement?.trim() || `â‚¦${totalPreviouslyPaid.toLocaleString()} recorded`
           })`;
 
     await supabase.from('rotational_order_history').insert({
         cycle_id: cycle.id,
         group_id: values.groupId,
         changed_by: currentUser.id,
-        reason: `Member replacement [Slot #${outgoingSlot.slot_order} · ${situationLabel}]: ${values.agreementNote.trim()}`,
+        reason: `Member replacement [Slot #${outgoingSlot.slot_order} Â· ${situationLabel}]: ${values.agreementNote.trim()}`,
         previous_order: previousOrder,
         new_order: newOrder,
     });
@@ -2824,7 +3024,7 @@ export async function refundCommitmentDeposits(values: {
         if (memberOwed > 0.01) {
             if (values.slotId) {
                 return {
-                    error: `Cannot return deposit while this member still owes ₦${memberOwed.toLocaleString()} in scheduled contributions.`,
+                    error: `Cannot return deposit while this member still owes â‚¦${memberOwed.toLocaleString()} in scheduled contributions.`,
                 };
             }
             continue;
@@ -3043,6 +3243,8 @@ export async function verifyGuarantorManually(values: {
     return { success: true };
 }
 
+
+
 export async function respondToGuarantorRequest(values: {
     token: string;
     decision: 'confirm' | 'decline';
@@ -3260,7 +3462,7 @@ export async function recordRotationalDefault(values: {
             cycle_id: contrib.cycle_id,
             group_id: values.groupId,
             changed_by: currentUser.id,
-            reason: `[DEFAULT RECORDED] Round ${round?.round_number ?? ''} — ₦${remaining.toLocaleString()} debt${lateFeeApplied > 0 ? ` + ₦${lateFeeApplied.toLocaleString()} flat late fee` : ''}: ${notes}`,
+            reason: `[DEFAULT RECORDED] Round ${round?.round_number ?? ''} â€” â‚¦${remaining.toLocaleString()} debt${lateFeeApplied > 0 ? ` + â‚¦${lateFeeApplied.toLocaleString()} flat late fee` : ''}: ${notes}`,
             previous_order: [],
             new_order: [],
         });
@@ -3325,6 +3527,8 @@ export async function updateDefaultResolution(values: {
     revalidatePath(`/groups/${values.groupId}`);
     return { success: true };
 }
+
+
 
 export async function recordDefaultResolution(values: {
     groupId: string;
@@ -3399,7 +3603,7 @@ export async function recordDefaultResolution(values: {
             cycle_id: defRow.cycle_id,
             group_id: values.groupId,
             changed_by: currentUser.id,
-            reason: `[DEFAULT RESOLUTION · ${values.resolutionType.toUpperCase()}] ₦${amountResolved.toLocaleString()}${notes ? ` — ${notes}` : ''}`,
+            reason: `[DEFAULT RESOLUTION Â· ${values.resolutionType.toUpperCase()}] â‚¦${amountResolved.toLocaleString()}${notes ? ` â€” ${notes}` : ''}`,
             previous_order: [],
             new_order: [],
         }),
@@ -3699,7 +3903,7 @@ export async function requestSavingsWithdrawal(values: {
     const balance = await computeMemberSavingsBalance(supabase, plan.id, currentUser.id);
     if (numericAmount > balance.requestableBalance) {
         return {
-            error: `Requested amount exceeds your requestable balance (₦${balance.requestableBalance.toLocaleString()}).`,
+            error: `Requested amount exceeds your requestable balance (â‚¦${balance.requestableBalance.toLocaleString()}).`,
         };
     }
 
@@ -3769,7 +3973,7 @@ export async function reviewSavingsWithdrawal(values: {
         );
         if (Number(withdrawal.amount) > balance.availableBalance) {
             return {
-                error: `Member available savings balance (₦${balance.availableBalance.toLocaleString()}) is insufficient for this payout.`,
+                error: `Member available savings balance (â‚¦${balance.availableBalance.toLocaleString()}) is insufficient for this payout.`,
             };
         }
     }
@@ -3960,6 +4164,8 @@ export async function updateEarlySlotPolicy(values: {
     return { success: true };
 }
 
+
+
 type RawPayoutAccountRecord = {
     id?: string;
     user_id: string;
@@ -4083,7 +4289,28 @@ async function verifyMemberPayoutUpdateAuth(
         return { ok: true };
     }
 
-    const submittedOtp = (values.otpCode || '').replace(/\s+/g, '').trim();
+    return verifyAndConsumeVerificationChallenge(supabase, {
+        userId: currentUser.id,
+        purpose: 'update_payout_account',
+        submittedOtp: values.otpCode || '',
+    });
+}
+
+type VerificationPurpose =
+    | 'update_payout_account'
+    | 'guest_account_recovery'
+    | 'change_phone_number';
+
+async function verifyAndConsumeVerificationChallenge(
+    supabase: ReturnType<typeof createClient>,
+    params: {
+        userId: string;
+        purpose: VerificationPurpose;
+        submittedOtp: string;
+    }
+): Promise<{ ok: true } | { ok: false; error: string }> {
+    const { verifyOtpCodeHash } = await import('@/lib/security/payout-crypto');
+    const submittedOtp = (params.submittedOtp || '').replace(/\s+/g, '').trim();
     if (!/^\d{6}$/.test(submittedOtp)) {
         return {
             ok: false,
@@ -4096,8 +4323,8 @@ async function verifyMemberPayoutUpdateAuth(
     const { data: otpRow, error: otpFetchError } = await supabase
         .from('member_verification_codes')
         .select('id, code_hash, expires_at, attempts, max_attempts, status, consumed_at')
-        .eq('user_id', currentUser.id)
-        .eq('purpose', 'update_payout_account')
+        .eq('user_id', params.userId)
+        .eq('purpose', params.purpose)
         .eq('status', 'sent')
         .is('consumed_at', null)
         .order('created_at', { ascending: false })
@@ -4149,8 +4376,8 @@ async function verifyMemberPayoutUpdateAuth(
     }
 
     const isValidOtp = verifyOtpCodeHash(
-        currentUser.id,
-        'update_payout_account',
+        params.userId,
+        params.purpose,
         submittedOtp,
         otpRow.code_hash
     );
@@ -4195,6 +4422,179 @@ async function verifyMemberPayoutUpdateAuth(
     }
 
     return { ok: true };
+}
+
+async function issueVerificationChallenge(
+    supabase: ReturnType<typeof createClient>,
+    params: {
+        userId: string;
+        groupId: string | null;
+        purpose: VerificationPurpose;
+        phoneNumber: string | null;
+        displayName: string | null;
+    }
+) {
+    const { generateSixDigitOtp, hashOtpCode } = await import('@/lib/security/payout-crypto');
+
+    const { data: recentCode, error: recentError } = await supabase
+        .from('member_verification_codes')
+        .select('id, created_at')
+        .eq('user_id', params.userId)
+        .eq('purpose', params.purpose)
+        .is('consumed_at', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (recentError && (recentError.code === '42P01' || recentError.code === 'PGRST205')) {
+        return {
+            error:
+                'Verification table member_verification_codes is missing. Run the security SQL migration first.',
+        };
+    }
+
+    if (
+        recentCode?.created_at &&
+        Date.now() - new Date(recentCode.created_at).getTime() < 45 * 1000
+    ) {
+        return {
+            error:
+                'A verification request was just created. Please wait 45 seconds before requesting another.',
+        };
+    }
+
+    const nowISO = new Date().toISOString();
+    await supabase
+        .from('member_verification_codes')
+        .update({ status: 'superseded', consumed_at: nowISO })
+        .eq('user_id', params.userId)
+        .eq('purpose', params.purpose)
+        .is('consumed_at', null);
+
+    const webhookUrl = process.env.OTP_DELIVERY_WEBHOOK_URL;
+    if (webhookUrl) {
+        const otp = generateSixDigitOtp();
+        const codeHash = hashOtpCode(params.userId, params.purpose, otp);
+        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+        const { error: insertErr } = await supabase.from('member_verification_codes').insert({
+            user_id: params.userId,
+            group_id: params.groupId,
+            purpose: params.purpose,
+            code_hash: codeHash,
+            delivery_channel: 'webhook',
+            status: 'sent',
+            expires_at: expiresAt,
+            max_attempts: 5,
+        });
+
+        if (insertErr) {
+            console.error('Failed to store OTP:', insertErr);
+            return { error: 'Could not create verification code.' };
+        }
+
+        try {
+            const webhookRes = await fetch(webhookUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(process.env.OTP_DELIVERY_WEBHOOK_SECRET
+                        ? { Authorization: `Bearer ${process.env.OTP_DELIVERY_WEBHOOK_SECRET}` }
+                        : {}),
+                },
+                body: JSON.stringify({
+                    to: params.phoneNumber,
+                    recipientName: params.displayName,
+                    code: otp,
+                    purpose: params.purpose,
+                    expiresInMinutes: 10,
+                }),
+            });
+
+            if (!webhookRes.ok) {
+                console.error('OTP webhook returned non-OK status:', webhookRes.status);
+                return { error: 'Verification delivery service failed. Please try again.' };
+            }
+        } catch (err) {
+            console.error('OTP webhook error:', err);
+            return { error: 'Could not reach verification delivery service.' };
+        }
+
+        return {
+            success: true,
+            deliveryMode: 'webhook' as const,
+            expiresAt,
+            message:
+                'A 6-digit verification code has been sent to your registered phone. Enter it below within 10 minutes.',
+        };
+    }
+
+    if (process.env.NODE_ENV === 'development') {
+        const devOtp = generateSixDigitOtp();
+        const devHash = hashOtpCode(params.userId, params.purpose, devOtp);
+        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+        const { error: devInsertErr } = await supabase.from('member_verification_codes').insert({
+            user_id: params.userId,
+            group_id: params.groupId,
+            purpose: params.purpose,
+            code_hash: devHash,
+            delivery_channel: 'whatsapp_admin',
+            status: 'sent',
+            expires_at: expiresAt,
+            max_attempts: 5,
+        });
+
+        if (devInsertErr) {
+            console.error('Failed to store dev OTP:', devInsertErr);
+            return { error: 'Could not create verification request.' };
+        }
+
+        console.info(
+            `[SabiSpend DEV ONLY] OTP (${params.purpose}) for ${params.displayName || params.userId}: ${devOtp} (expires in 10m)`
+        );
+
+        if (params.groupId) {
+            revalidatePath(`/groups/${params.groupId}`);
+        }
+
+        return {
+            success: true,
+            deliveryMode: 'dev_or_admin' as const,
+            expiresAt,
+            message:
+                'Verification code generated. Check your Group Admin WhatsApp dispatch or server dev console, and enter the 6-digit code within 10 minutes.',
+        };
+    }
+
+    const pendingExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    const { error: pendingErr } = await supabase.from('member_verification_codes').insert({
+        user_id: params.userId,
+        group_id: params.groupId,
+        purpose: params.purpose,
+        code_hash: null,
+        delivery_channel: 'whatsapp_admin',
+        status: 'pending_admin_dispatch',
+        expires_at: pendingExpiresAt,
+        max_attempts: 5,
+    });
+
+    if (pendingErr) {
+        console.error('Failed to create admin dispatch OTP request:', pendingErr);
+        return { error: 'Could not submit verification code request.' };
+    }
+
+    if (params.groupId) {
+        revalidatePath(`/groups/${params.groupId}`);
+    }
+
+    return {
+        success: true,
+        deliveryMode: 'admin_whatsapp' as const,
+        expiresAt: pendingExpiresAt,
+        message:
+            'Verification request logged. Ask your Group Admin to send your 6-digit one-time code to your registered WhatsApp number.',
+    };
 }
 
 export async function registerPayoutAccount(values: {
@@ -4594,173 +4994,19 @@ export async function requestPayoutChangeOtp(values: {
         };
     }
 
-    const { data: recentCode, error: recentError } = await supabase
-        .from('member_verification_codes')
-        .select('id, created_at')
-        .eq('user_id', currentUser.id)
-        .eq('purpose', 'update_payout_account')
-        .is('consumed_at', null)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-    if (recentError && (recentError.code === '42P01' || recentError.code === 'PGRST205')) {
-        return {
-            error:
-                'Verification table member_verification_codes is missing. Run the security SQL migration first.',
-        };
-    }
-
-    if (
-        recentCode?.created_at &&
-        Date.now() - new Date(recentCode.created_at).getTime() < 45 * 1000
-    ) {
-        return {
-            error: 'A verification request was just created. Please wait 45 seconds before requesting another.',
-        };
-    }
-
-    const nowISO = new Date().toISOString();
-    await supabase
-        .from('member_verification_codes')
-        .update({ status: 'superseded', consumed_at: nowISO })
-        .eq('user_id', currentUser.id)
-        .eq('purpose', 'update_payout_account')
-        .is('consumed_at', null);
-
-    const webhookUrl = process.env.OTP_DELIVERY_WEBHOOK_URL;
-    if (webhookUrl) {
-        const otp = generateSixDigitOtp();
-        const codeHash = hashOtpCode(currentUser.id, 'update_payout_account', otp);
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-        const { error: insertErr } = await supabase.from('member_verification_codes').insert({
-            user_id: currentUser.id,
-            group_id: values.groupId || null,
-            purpose: 'update_payout_account',
-            code_hash: codeHash,
-            delivery_channel: 'webhook',
-            status: 'sent',
-            expires_at: expiresAt,
-            max_attempts: 5,
-        });
-
-        if (insertErr) {
-            console.error('Failed to store payout OTP:', insertErr);
-            return { error: 'Could not create verification code.' };
-        }
-
-        try {
-            const webhookRes = await fetch(webhookUrl, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    ...(process.env.OTP_DELIVERY_WEBHOOK_SECRET
-                        ? { Authorization: `Bearer ${process.env.OTP_DELIVERY_WEBHOOK_SECRET}` }
-                        : {}),
-                },
-                body: JSON.stringify({
-                    to: currentUser.phone_number || values.verificationPhone || null,
-                    recipientName: currentUser.display_name,
-                    code: otp,
-                    purpose: 'update_payout_account',
-                    expiresInMinutes: 10,
-                }),
-            });
-
-            if (!webhookRes.ok) {
-                console.error('OTP webhook returned non-OK status:', webhookRes.status);
-                return { error: 'Verification delivery service failed. Please try again.' };
-            }
-        } catch (err) {
-            console.error('OTP webhook error:', err);
-            return { error: 'Could not reach verification delivery service.' };
-        }
-
-        return {
-            success: true,
-            deliveryMode: 'webhook' as const,
-            expiresAt,
-            message:
-                'A 6-digit verification code has been sent to your registered phone. Enter it below within 10 minutes.',
-        };
-    }
-
-    // Without an automated SMS/WhatsApp webhook:
-    // - In local development, also generate a verifiable code logged on the server terminal for dev testing.
-    // - Always log a pending Admin WhatsApp dispatch request so a Group Admin can send the member an out-of-band WhatsApp OTP.
-    const isDev = process.env.NODE_ENV === 'development';
-    if (isDev) {
-        const devOtp = generateSixDigitOtp();
-        const devHash = hashOtpCode(currentUser.id, 'update_payout_account', devOtp);
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-        const { error: devInsertErr } = await supabase.from('member_verification_codes').insert({
-            user_id: currentUser.id,
-            group_id: values.groupId || null,
-            purpose: 'update_payout_account',
-            code_hash: devHash,
-            delivery_channel: 'whatsapp_admin',
-            status: 'sent',
-            expires_at: expiresAt,
-            max_attempts: 5,
-        });
-
-        if (devInsertErr) {
-            console.error('Failed to store dev payout OTP:', devInsertErr);
-            return { error: 'Could not create verification request.' };
-        }
-
-        console.info(
-            `[SabiSpend DEV ONLY] Payout account update OTP for ${currentUser.display_name || currentUser.id}: ${devOtp} (expires in 10m)`
-        );
-
-        if (values.groupId) {
-            revalidatePath(`/groups/${values.groupId}`);
-        }
-
-        return {
-            success: true,
-            deliveryMode: 'dev_or_admin' as const,
-            expiresAt,
-            message:
-                'Verification code generated. Check your Group Admin WhatsApp dispatch or server dev console, and enter the 6-digit code within 10 minutes.',
-        };
-    }
-
-    const pendingExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-    const { error: pendingErr } = await supabase.from('member_verification_codes').insert({
-        user_id: currentUser.id,
-        group_id: values.groupId || null,
+    return issueVerificationChallenge(supabase, {
+        userId: currentUser.id,
+        groupId: values.groupId || null,
         purpose: 'update_payout_account',
-        code_hash: null,
-        delivery_channel: 'whatsapp_admin',
-        status: 'pending_admin_dispatch',
-        expires_at: pendingExpiresAt,
-        max_attempts: 5,
+        phoneNumber: currentUser.phone_number || values.verificationPhone || null,
+        displayName: currentUser.display_name,
     });
-
-    if (pendingErr) {
-        console.error('Failed to create admin dispatch OTP request:', pendingErr);
-        return { error: 'Could not submit verification code request.' };
-    }
-
-    if (values.groupId) {
-        revalidatePath(`/groups/${values.groupId}`);
-    }
-
-    return {
-        success: true,
-        deliveryMode: 'admin_whatsapp' as const,
-        expiresAt: pendingExpiresAt,
-        message:
-            'Verification request logged. Ask your Group Admin to send your 6-digit one-time code to your registered WhatsApp number.',
-    };
 }
 
 export async function dispatchMemberPayoutOtp(values: {
     groupId: string;
     targetUserId: string;
+    purpose?: 'update_payout_account' | 'guest_account_recovery';
 }) {
     const supabase = createClient();
     const currentUser = await getCurrentUser();
@@ -4770,7 +5016,7 @@ export async function dispatchMemberPayoutOtp(values: {
 
     const isAdmin = await isGroupAdmin(supabase, values.groupId, currentUser.id);
     if (!isAdmin) {
-        return { error: 'Only a group admin can dispatch member payout verification codes.' };
+        return { error: 'Only a group admin can dispatch member verification codes.' };
     }
 
     if (values.targetUserId === currentUser.id) {
@@ -4779,6 +5025,11 @@ export async function dispatchMemberPayoutOtp(values: {
                 'For security, an admin cannot self-issue their own WhatsApp OTP. Use the configured SMS/WhatsApp webhook or Supabase Auth verification.',
         };
     }
+
+    const purpose: VerificationPurpose =
+        values.purpose === 'guest_account_recovery'
+            ? 'guest_account_recovery'
+            : 'update_payout_account';
 
     const [{ data: membership }, { data: targetUser }, { data: group }] = await Promise.all([
         supabase
@@ -4803,11 +5054,18 @@ export async function dispatchMemberPayoutOtp(values: {
         return { error: 'Member not found in this group.' };
     }
 
+    if (purpose === 'guest_account_recovery' && !targetUser.phone_number) {
+        return {
+            error:
+                'This member does not have a registered phone number on file. Admins and support cannot grant recovery access by name alone.',
+        };
+    }
+
     const { generateSixDigitOtp, hashOtpCode } = await import('@/lib/security/payout-crypto');
     const { buildWhatsAppUrl } = await import('@/lib/phone');
 
     const otp = generateSixDigitOtp();
-    const codeHash = hashOtpCode(values.targetUserId, 'update_payout_account', otp);
+    const codeHash = hashOtpCode(values.targetUserId, purpose, otp);
     const nowISO = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
@@ -4815,13 +5073,13 @@ export async function dispatchMemberPayoutOtp(values: {
         .from('member_verification_codes')
         .update({ status: 'superseded', consumed_at: nowISO })
         .eq('user_id', values.targetUserId)
-        .eq('purpose', 'update_payout_account')
+        .eq('purpose', purpose)
         .is('consumed_at', null);
 
     const { error: insertErr } = await supabase.from('member_verification_codes').insert({
         user_id: values.targetUserId,
         group_id: values.groupId,
-        purpose: 'update_payout_account',
+        purpose,
         code_hash: codeHash,
         delivery_channel: 'whatsapp_admin',
         status: 'sent',
@@ -4831,7 +5089,7 @@ export async function dispatchMemberPayoutOtp(values: {
     });
 
     if (insertErr) {
-        console.error('Error dispatching member payout OTP:', insertErr);
+        console.error('Error dispatching member OTP:', insertErr);
         return {
             error:
                 'Could not issue verification code. Ensure the member_verification_codes migration has been applied.',
@@ -4840,7 +5098,11 @@ export async function dispatchMemberPayoutOtp(values: {
 
     const memberName = targetUser.display_name || 'Member';
     const groupName = group?.name || 'SabiSpend';
-    const msg = `Hi ${memberName}, your SabiSpend one-time verification code to update your payout bank account in "${groupName}" is: ${otp}. It expires in 10 minutes and works once. Do not share this code in public group chats.`;
+    const actionLabel =
+        purpose === 'guest_account_recovery'
+            ? 'recover access to your SabiSpend guest account'
+            : 'update your payout bank account';
+    const msg = `Hi ${memberName}, your SabiSpend one-time verification code to ${actionLabel} in "${groupName}" is: ${otp}. It expires in 10 minutes and works once. Do not share this code in public group chats.`;
     const whatsappUrl = buildWhatsAppUrl(targetUser.phone_number, msg);
 
     revalidatePath(`/groups/${values.groupId}`);
@@ -4853,12 +5115,211 @@ export async function dispatchMemberPayoutOtp(values: {
     };
 }
 
+export async function requestGuestRecoveryOtp(values: { phoneNumber: string }) {
+    const supabase = createClient();
+    const lookup = computePhoneLookupHashes(values.phoneNumber || '');
+    if (!lookup || lookup.canonicalPhone.replace(/\D/g, '').length < 7) {
+        return { error: 'Please enter a valid registered phone number.' };
+    }
+
+    const existingUser = await findExistingUserByPhone(supabase, values.phoneNumber);
+    if (!existingUser) {
+        return {
+            error:
+                'No existing SabiSpend account was found for that phone number. Double-check the number or ask a Group Admin for an invite link.',
+        };
+    }
+
+    const {
+        data: { user: authUser },
+    } = await supabase.auth.getUser();
+
+    if (existingUser.auth_id && (!authUser || existingUser.auth_id !== authUser.id)) {
+        return {
+            error:
+                'This phone number is already linked to a registered SabiSpend login. Please sign in with your email/password or Google account.',
+        };
+    }
+
+    const { data: membershipRow } = await supabase
+        .from('group_members')
+        .select('group_id')
+        .eq('user_id', existingUser.id)
+        .limit(1)
+        .maybeSingle();
+
+    return issueVerificationChallenge(supabase, {
+        userId: existingUser.id,
+        groupId: membershipRow?.group_id || null,
+        purpose: 'guest_account_recovery',
+        phoneNumber: existingUser.phone_number || lookup.canonicalPhone,
+        displayName: existingUser.display_name,
+    });
+}
+
+export async function verifyGuestRecoveryOtp(values: {
+    phoneNumber: string;
+    otpCode: string;
+}) {
+    const supabase = createClient();
+    const cookieStore = await cookies();
+    const lookup = computePhoneLookupHashes(values.phoneNumber || '');
+    if (!lookup) {
+        return { error: 'Please enter your registered phone number.' };
+    }
+
+    const existingUser = await findExistingUserByPhone(supabase, values.phoneNumber);
+    if (!existingUser) {
+        return { error: 'Account not found for that phone number.' };
+    }
+
+    const {
+        data: { user: authUser },
+    } = await supabase.auth.getUser();
+
+    if (existingUser.auth_id && (!authUser || existingUser.auth_id !== authUser.id)) {
+        return {
+            error:
+                'This account is already protected by an email or Google login. Please sign in normally above.',
+        };
+    }
+
+    const verified = await verifyAndConsumeVerificationChallenge(supabase, {
+        userId: existingUser.id,
+        purpose: 'guest_account_recovery',
+        submittedOtp: values.otpCode,
+    });
+
+    if (!verified.ok) {
+        return { error: verified.error };
+    }
+
+    // Mark phone as verified & canonicalize format safely
+    await supabase
+        .from('users')
+        .update({
+            phone_number: lookup.canonicalPhone,
+            phone_verified: true,
+        })
+        .eq('id', existingUser.id);
+
+    // If caller is already authenticated via Supabase Auth (/link-account flow), link auth_id directly.
+    if (authUser) {
+        const { error: linkErr } = await supabase
+            .from('users')
+            .update({
+                auth_id: authUser.id,
+                display_name:
+                    authUser.user_metadata?.full_name ||
+                    existingUser.display_name ||
+                    authUser.email,
+                avatar_url: authUser.user_metadata?.avatar_url || existingUser.avatar_url,
+            })
+            .eq('id', existingUser.id)
+            .is('auth_id', null);
+
+        if (linkErr) {
+            console.error('Error linking guest account to auth user:', linkErr);
+            return { error: 'Could not link your existing guest account to this login.' };
+        }
+
+        await revokeCurrentGuestSession(supabase, cookieStore);
+        revalidatePath('/dashboard');
+        return {
+            success: true,
+            mode: 'linked' as const,
+            redirectTo: '/dashboard',
+            message: 'Your existing guest account and all historical records have been linked.',
+        };
+    }
+
+    // Otherwise issue a fresh device session cookie bound to the permanent user_id.
+    await createGuestDeviceSession(supabase, cookieStore, existingUser.id);
+    revalidatePath('/dashboard');
+    return {
+        success: true,
+        mode: 'guest_recovered' as const,
+        redirectTo: '/dashboard?continue_as_guest=true',
+        message: 'Account recovered! Your device session is now active.',
+    };
+}
+
+export async function confirmNewAuthenticatedProfile(values: {
+    fullName?: string;
+    phoneNumber?: string;
+}) {
+    const supabase = createClient();
+    const authUser = await requireAuthUser();
+
+    const { data: alreadyLinked } = await supabase
+        .from('users')
+        .select('id')
+        .eq('auth_id', authUser.id)
+        .maybeSingle();
+
+    if (alreadyLinked) {
+        return { success: true, redirectTo: '/dashboard' };
+    }
+
+    const rawPhone =
+        values.phoneNumber?.trim() ||
+        (authUser.phone || (authUser.user_metadata?.phone_number as string | undefined) || '');
+
+    let phoneHash = crypto.createHash('sha256').update(authUser.id).digest('hex');
+    let canonicalPhone: string | null = null;
+
+    if (rawPhone) {
+        const lookup = computePhoneLookupHashes(rawPhone);
+        if (!lookup || lookup.canonicalPhone.replace(/\D/g, '').length < 7) {
+            return { error: 'Please enter a valid phone number or leave it blank for now.' };
+        }
+
+        const existingMatch = await findExistingUserByPhone(supabase, rawPhone);
+        if (existingMatch) {
+            return {
+                existingAccountFound: true,
+                error:
+                    'An existing SabiSpend account was found for that phone number. Please verify and link it above instead of creating a second profile.',
+            };
+        }
+
+        phoneHash = lookup.canonicalHash;
+        canonicalPhone = lookup.canonicalPhone;
+    }
+
+    const displayName =
+        values.fullName?.trim() ||
+        (authUser.user_metadata?.full_name as string | undefined) ||
+        authUser.email ||
+        'Member';
+
+    const { error: insertErr } = await supabase.from('users').insert({
+        auth_id: authUser.id,
+        display_name: displayName,
+        avatar_url: authUser.user_metadata?.avatar_url || null,
+        phone_hash: phoneHash,
+        phone_number: canonicalPhone,
+    });
+
+    if (insertErr && insertErr.code !== '23505') {
+        console.error('Error creating confirmed new user profile:', insertErr);
+        return { error: 'Could not create your profile right now.' };
+    }
+
+    revalidatePath('/dashboard');
+    return { success: true, redirectTo: '/dashboard' };
+}
+
 export async function revealOwnPayoutAccount(values: {
     groupId?: string;
     accountId?: string;
+    verificationPhone?: string;
+    currentAccountLast4?: string;
+    otpCode?: string;
 }) {
     const supabase = createClient();
-    const currentUser = await getCurrentUser();
+    const sessionCtx = await getCurrentSessionContext();
+    const currentUser = sessionCtx?.user;
     if (!currentUser) {
         return { error: 'Please open your invite link or sign in first.' };
     }
@@ -4879,6 +5340,8 @@ export async function revealOwnPayoutAccount(values: {
     const accounts = await fetchRawPayoutAccountsForUser(supabase, currentUser.id);
     const {
         decryptPayoutValue,
+        extractAccountLast4,
+        matchesRegisteredPhone,
         selectActivePayoutAccount,
         normalizePayoutVerificationStatus,
     } = await import('@/lib/security/payout-crypto');
@@ -4892,8 +5355,68 @@ export async function revealOwnPayoutAccount(values: {
     }
 
     const cipher = account.account_number_encrypted || account.account_number || '';
+
+    // Section 9: Revealing unmasked bank details requires additional authorization on guest/recovered sessions
+    if (sessionCtx.authMethod !== 'supabase_auth') {
+        if (currentUser.phone_number) {
+            if (
+                !matchesRegisteredPhone(
+                    values.verificationPhone || '',
+                    currentUser.phone_number,
+                    currentUser.phone_hash
+                )
+            ) {
+                return {
+                    requiresAdditionalAuth: true,
+                    requiresPhone: true,
+                    requiresOtp: sessionCtx.isRecoveredSession,
+                    error:
+                        'Additional authorization required: confirm your registered WhatsApp/phone number and last 4 digits of your saved account to reveal full bank details.',
+                };
+            }
+        }
+
+        const expectedLast4 = extractAccountLast4(cipher);
+        const submittedLast4 = (values.currentAccountLast4 || '').replace(/\s+/g, '').trim();
+        if (expectedLast4 && submittedLast4 !== expectedLast4) {
+            return {
+                requiresAdditionalAuth: true,
+                requiresPhone: Boolean(currentUser.phone_number),
+                requiresOtp: sessionCtx.isRecoveredSession,
+                error:
+                    'Additional authorization required: enter the last 4 digits of your saved account number to reveal full bank details.',
+            };
+        }
+
+        if (sessionCtx.isRecoveredSession) {
+            const otpResult = await verifyAndConsumeVerificationChallenge(supabase, {
+                userId: currentUser.id,
+                purpose: 'update_payout_account',
+                submittedOtp: values.otpCode || '',
+            });
+            if (!otpResult.ok) {
+                return {
+                    requiresAdditionalAuth: true,
+                    requiresPhone: Boolean(currentUser.phone_number),
+                    requiresOtp: true,
+                    error: otpResult.error,
+                };
+            }
+        }
+    }
+
     const decryptedNumber = decryptPayoutValue(cipher);
     const decryptedName = decryptPayoutValue(account.account_name);
+
+    await logSecurityAuditEvent(createPrivilegedServerClient(), {
+        userId: currentUser.id,
+        eventType: 'payout_account_revealed',
+        sessionId: sessionCtx.sessionId,
+        metadata: {
+            account_id: account.id || null,
+            auth_method: sessionCtx.authMethod,
+        },
+    });
 
     return {
         success: true,
@@ -5131,7 +5654,7 @@ export async function grantContributionGraceExtension(values: {
             resolutionType: 'Extension',
             amountResolved: 0,
             approvedBy: currentUser.id,
-            notes: `Extended ${extraDays} day(s) until ${extendedISO}${values.reason?.trim() ? ` — ${values.reason.trim()}` : ''}`,
+            notes: `Extended ${extraDays} day(s) until ${extendedISO}${values.reason?.trim() ? ` â€” ${values.reason.trim()}` : ''}`,
         });
     }
 
@@ -5139,7 +5662,7 @@ export async function grantContributionGraceExtension(values: {
         cycle_id: contrib.cycle_id,
         group_id: values.groupId,
         changed_by: currentUser.id,
-        reason: `[EXTENSION GRANTED] Round #${round?.round_number ?? ''} extended by ${extraDays} day(s) to ${extendedISO}${values.reason?.trim() ? ` — ${values.reason.trim()}` : ''}`,
+        reason: `[EXTENSION GRANTED] Round #${round?.round_number ?? ''} extended by ${extraDays} day(s) to ${extendedISO}${values.reason?.trim() ? ` â€” ${values.reason.trim()}` : ''}`,
         previous_order: [],
         new_order: [],
     });
@@ -5194,8 +5717,8 @@ export async function leaveGroupSafely(groupId: string) {
         if (unpaidTotal > 0.01 || (openDefaults && openDefaults.length > 0)) {
             return {
                 error: hasCollectedAny
-                    ? `Cannot leave group: you have already collected a payout and still hold ₦${unpaidTotal.toLocaleString()} in unresolved obligations. Your financial records remain preserved for authorized group administrators.`
-                    : `Cannot leave group while ₦${unpaidTotal.toLocaleString()} in scheduled obligations or defaults remain unresolved.`,
+                    ? `Cannot leave group: you have already collected a payout and still hold â‚¦${unpaidTotal.toLocaleString()} in unresolved obligations. Your financial records remain preserved for authorized group administrators.`
+                    : `Cannot leave group while â‚¦${unpaidTotal.toLocaleString()} in scheduled obligations or defaults remain unresolved.`,
             };
         }
     } else if (openDefaults && openDefaults.length > 0) {
@@ -5247,7 +5770,7 @@ export async function checkAccountDeletionBlocked() {
     if (unpaidTotal > 0.01 || unresolvedDefaultCount > 0) {
         return {
             blocked: true,
-            error: `Account cannot be deleted or closed while ₦${unpaidTotal.toLocaleString()} in rotational obligations (${unresolvedDefaultCount} unresolved default(s)) remain active. Financial records stay preserved for authorized group administrators.`,
+            error: `Account cannot be deleted or closed while â‚¦${unpaidTotal.toLocaleString()} in rotational obligations (${unresolvedDefaultCount} unresolved default(s)) remain active. Financial records stay preserved for authorized group administrators.`,
         };
     }
 
@@ -5314,6 +5837,8 @@ export async function requestMemberSponsor(values: {
     revalidatePath(`/groups/${values.groupId}`);
     return { success: true };
 }
+
+
 
 export async function respondToMemberSponsor(values: {
     groupId: string;
@@ -5388,3 +5913,433 @@ export async function respondToMemberSponsor(values: {
     revalidatePath(`/groups/${values.groupId}`);
     return { success: true };
 }
+
+const GENERIC_RECOVERY_ERROR =
+    'Unable to verify this recovery link. Please check the link or generate a new one from an active session.';
+const MAX_CREDENTIAL_FAILED_ATTEMPTS = 10;
+
+export async function generateGuestRecoveryLink() {
+    const supabase = createClient();
+    const db = createPrivilegedServerClient();
+    const sessionCtx = await getCurrentSessionContext();
+    const currentUser = sessionCtx?.user;
+    if (!currentUser) {
+        return { error: 'Please join a group or open your guest dashboard first.' };
+    }
+
+    const {
+        data: { user: authUser },
+    } = await supabase.auth.getUser();
+
+    if (authUser) {
+        return {
+            error:
+                'Your account is already protected with a registered login. Sign in on your new device using Email or Google.',
+        };
+    }
+
+    const rawSecret = generateRecoverySecret();
+    const tokenHash = hashRecoveryKey(rawSecret);
+    const tokenPrefix = rawSecret.slice(0, 6);
+    const nowISO = new Date().toISOString();
+
+    // Revoke any previous recovery credential immediately; existing device sessions stay active.
+    const { data: revokedOld, error: revokeOldErr } = await db
+        .from('guest_recovery_credentials')
+        .update({ revoked_at: nowISO, updated_at: nowISO })
+        .eq('user_id', currentUser.id)
+        .is('revoked_at', null)
+        .select('id');
+
+    if (revokeOldErr && (revokeOldErr.code === '42P01' || revokeOldErr.code === 'PGRST205')) {
+        return {
+            error:
+                'Recovery table guest_recovery_credentials is missing. Run the recovery SQL migration first.',
+        };
+    }
+
+    let { error: insertErr } = await db.from('guest_recovery_credentials').insert({
+        user_id: currentUser.id,
+        token_hash: tokenHash,
+        token_prefix: tokenPrefix,
+        failed_attempts: 0,
+        created_at: nowISO,
+        updated_at: nowISO,
+    });
+
+    if (insertErr && (insertErr.code === '42703' || insertErr.code === 'PGRST204')) {
+        const retry = await db.from('guest_recovery_credentials').insert({
+            user_id: currentUser.id,
+            token_hash: tokenHash,
+            failed_attempts: 0,
+            created_at: nowISO,
+            updated_at: nowISO,
+        });
+        insertErr = retry.error;
+    }
+
+    if (insertErr) {
+        console.error('Error generating guest recovery credential:', insertErr);
+        return { error: 'Could not generate a recovery link right now.' };
+    }
+
+    const replacedExisting = Array.isArray(revokedOld) && revokedOld.length > 0;
+    await logSecurityAuditEvent(db, {
+        userId: currentUser.id,
+        eventType: replacedExisting
+            ? 'recovery_credential_replaced'
+            : 'recovery_credential_generated',
+        sessionId: sessionCtx?.sessionId || null,
+        metadata: { token_prefix: tokenPrefix },
+    });
+
+    revalidatePath('/dashboard');
+    return {
+        success: true,
+        recoveryPath: `/recover/${rawSecret}`,
+        keyPrefix: tokenPrefix,
+        createdAt: nowISO,
+    };
+}
+
+export async function revokeGuestRecoveryLink() {
+    const db = createPrivilegedServerClient();
+    const sessionCtx = await getCurrentSessionContext();
+    const currentUser = sessionCtx?.user;
+    if (!currentUser) {
+        return { error: 'Please open your guest dashboard first.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const { error } = await db
+        .from('guest_recovery_credentials')
+        .update({ revoked_at: nowISO, updated_at: nowISO })
+        .eq('user_id', currentUser.id)
+        .is('revoked_at', null);
+
+    if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205') {
+            return {
+                error:
+                    'Recovery table guest_recovery_credentials is missing. Run the recovery SQL migration first.',
+            };
+        }
+        console.error('Error revoking recovery credential:', error);
+        return { error: 'Could not revoke your recovery link.' };
+    }
+
+    await logSecurityAuditEvent(db, {
+        userId: currentUser.id,
+        eventType: 'recovery_credential_revoked',
+        sessionId: sessionCtx?.sessionId || null,
+    });
+
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+export async function redeemGuestRecoveryLink(values: {
+    tokenOrUrl: string;
+    confirmAccountLink?: boolean;
+}) {
+    const supabase = createClient();
+    const db = createPrivilegedServerClient();
+    const cookieStore = await cookies();
+
+    const rl = isRecoveryRateLimited(cookieStore);
+    if (rl.limited) {
+        return {
+            error: `Too many recovery attempts. Please wait ${rl.remainingMinutes} minute(s) and try again.`,
+        };
+    }
+
+    const token = extractRecoveryTokenFromInput(values.tokenOrUrl || '');
+    if (!token) {
+        recordFailedRecoveryAttempt(cookieStore);
+        return { error: GENERIC_RECOVERY_ERROR };
+    }
+
+    const tokenHash = hashRecoveryKey(token);
+    const { data: credRow, error: lookupErr } = await db
+        .from('guest_recovery_credentials')
+        .select('id, user_id, token_hash, revoked_at, expires_at, failed_attempts')
+        .eq('token_hash', tokenHash)
+        .maybeSingle();
+
+    if (lookupErr) {
+        if (lookupErr.code === '42P01' || lookupErr.code === 'PGRST205') {
+            return {
+                error:
+                    'Recovery table guest_recovery_credentials is missing. Run the recovery SQL migration first.',
+            };
+        }
+        return { error: GENERIC_RECOVERY_ERROR };
+    }
+
+    const nowISO = new Date().toISOString();
+
+    if (!credRow || !credRow.user_id) {
+        recordFailedRecoveryAttempt(cookieStore);
+        return { error: GENERIC_RECOVERY_ERROR };
+    }
+
+    const failedCount = Number(credRow.failed_attempts || 0);
+    const isRevoked = Boolean(credRow.revoked_at);
+    const isExpired = Boolean(
+        credRow.expires_at && new Date(credRow.expires_at).getTime() < Date.now()
+    );
+
+    if (isRevoked || isExpired || failedCount >= MAX_CREDENTIAL_FAILED_ATTEMPTS) {
+        recordFailedRecoveryAttempt(cookieStore);
+        await db
+            .from('guest_recovery_credentials')
+            .update({
+                failed_attempts: failedCount + 1,
+                updated_at: nowISO,
+            })
+            .eq('id', credRow.id);
+        await logSecurityAuditEvent(db, {
+            userId: credRow.user_id,
+            eventType: 'recovery_link_failed',
+            metadata: {
+                reason: isRevoked ? 'revoked' : isExpired ? 'expired' : 'attempt_limit',
+            },
+        });
+        return { error: GENERIC_RECOVERY_ERROR };
+    }
+
+    const { data: targetUser } = await db
+        .from('users')
+        .select('id, auth_id, display_name, avatar_url, phone_number')
+        .eq('id', credRow.user_id)
+        .maybeSingle();
+
+    if (!targetUser) {
+        recordFailedRecoveryAttempt(cookieStore);
+        await db
+            .from('guest_recovery_credentials')
+            .update({
+                failed_attempts: failedCount + 1,
+                updated_at: nowISO,
+            })
+            .eq('id', credRow.id);
+        return { error: GENERIC_RECOVERY_ERROR };
+    }
+
+    const {
+        data: { user: authUser },
+    } = await supabase.auth.getUser();
+
+    if (authUser) {
+        if (targetUser.auth_id && targetUser.auth_id !== authUser.id) {
+            recordFailedRecoveryAttempt(cookieStore);
+            return { error: GENERIC_RECOVERY_ERROR };
+        }
+
+        if (!values.confirmAccountLink) {
+            return {
+                requiresLinkConfirmation: true,
+                targetDisplayName: targetUser.display_name || 'Guest Member',
+                error:
+                    'Please confirm that you want to permanently link this guest account and its financial records to your signed-in account.',
+            };
+        }
+
+        if (!targetUser.auth_id) {
+            const { error: linkErr } = await db
+                .from('users')
+                .update({
+                    auth_id: authUser.id,
+                    display_name:
+                        authUser.user_metadata?.full_name ||
+                        targetUser.display_name ||
+                        authUser.email,
+                    avatar_url: authUser.user_metadata?.avatar_url || targetUser.avatar_url,
+                })
+                .eq('id', targetUser.id)
+                .is('auth_id', null);
+
+            if (linkErr) {
+                return { error: 'Could not link your guest account right now.' };
+            }
+        }
+
+        clearRecoveryAttempts(cookieStore);
+        await revokeCurrentGuestSession(db, cookieStore);
+        await db
+            .from('guest_recovery_credentials')
+            .update({
+                failed_attempts: 0,
+                last_used_at: nowISO,
+                updated_at: nowISO,
+            })
+            .eq('id', credRow.id);
+
+        await logSecurityAuditEvent(db, {
+            userId: targetUser.id,
+            eventType: 'auth_account_linked',
+            metadata: { method: 'recovery_link' },
+        });
+
+        revalidatePath('/dashboard');
+        return {
+            success: true,
+            mode: 'linked' as const,
+            redirectTo: '/dashboard',
+            message: 'Your saved recovery credential verified and linked your existing account.',
+        };
+    }
+
+    if (targetUser.auth_id) {
+        return {
+            error:
+                'This account is protected with Email or Google login. Please sign in using your registered account.',
+        };
+    }
+
+    clearRecoveryAttempts(cookieStore);
+    // Issue a new device session linked to the permanent user_id; keep the recovery credential reusable.
+    const issued = await createGuestDeviceSession(db, cookieStore, targetUser.id, {
+        recoverySource: 'recovery_link',
+    });
+    await db
+        .from('guest_recovery_credentials')
+        .update({
+            failed_attempts: 0,
+            last_used_at: nowISO,
+            updated_at: nowISO,
+        })
+        .eq('id', credRow.id);
+
+    await logSecurityAuditEvent(db, {
+        userId: targetUser.id,
+        eventType: 'recovery_link_redeemed',
+        sessionId: issued.sessionId,
+        metadata: { credential_id: credRow.id },
+    });
+
+    revalidatePath('/dashboard');
+    return {
+        success: true,
+        mode: 'guest_recovered' as const,
+        redirectTo: '/dashboard?continue_as_guest=true',
+        message: 'Account recovered! Your device session is now active.',
+    };
+}
+
+export async function requestPhoneChangeOtp(values: { currentPhoneNumber: string }) {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser || !currentUser.phone_number) {
+        return { error: 'No registered phone number found on your profile.' };
+    }
+
+    const { matchesRegisteredPhone } = await import('@/lib/security/payout-crypto');
+    if (
+        !matchesRegisteredPhone(
+            values.currentPhoneNumber || '',
+            currentUser.phone_number,
+            currentUser.phone_hash
+        )
+    ) {
+        return {
+            error: 'Current phone number does not match the number registered on your account.',
+        };
+    }
+
+    const { data: membershipRow } = await supabase
+        .from('group_members')
+        .select('group_id')
+        .eq('user_id', currentUser.id)
+        .limit(1)
+        .maybeSingle();
+
+    return issueVerificationChallenge(supabase, {
+        userId: currentUser.id,
+        groupId: membershipRow?.group_id || null,
+        purpose: 'change_phone_number',
+        phoneNumber: currentUser.phone_number,
+        displayName: currentUser.display_name,
+    });
+}
+
+export async function revokeOtherGuestSessions(values: {
+    confirmationText: string;
+    revokeRecoveryCredential?: boolean;
+}) {
+    const db = createPrivilegedServerClient();
+    const cookieStore = await cookies();
+    const sessionCtx = await getCurrentSessionContext();
+    const currentUser = sessionCtx?.user;
+    if (!currentUser) {
+        return { error: 'Please sign in or open your guest dashboard first.' };
+    }
+
+    if ((values.confirmationText || '').trim().toUpperCase() !== 'REVOKE') {
+        return {
+            error: 'Please type REVOKE to confirm revoking all other active device sessions.',
+        };
+    }
+
+    const revokedCount = await revokeAllOtherGuestSessions(db, cookieStore, currentUser.id);
+    const nowISO = new Date().toISOString();
+
+    if (values.revokeRecoveryCredential) {
+        await db
+            .from('guest_recovery_credentials')
+            .update({ revoked_at: nowISO, updated_at: nowISO })
+            .eq('user_id', currentUser.id)
+            .is('revoked_at', null);
+    }
+
+    // Dismiss any pending recovery alert notices after taking action
+    await db
+        .from('guest_sessions')
+        .update({ recovery_notice_dismissed_at: nowISO })
+        .eq('user_id', currentUser.id)
+        .is('recovery_notice_dismissed_at', null);
+
+    await logSecurityAuditEvent(db, {
+        userId: currentUser.id,
+        eventType: 'other_sessions_revoked',
+        sessionId: sessionCtx?.sessionId || null,
+        metadata: {
+            revoked_sessions: revokedCount,
+            revoked_recovery_credential: Boolean(values.revokeRecoveryCredential),
+        },
+    });
+
+    revalidatePath('/dashboard');
+    return {
+        success: true,
+        revokedCount,
+        message: values.revokeRecoveryCredential
+            ? 'All other device sessions and your active recovery link have been revoked.'
+            : 'All other device sessions have been revoked. Only this device remains connected.',
+    };
+}
+
+export async function dismissRecoveryAlert() {
+    const supabase = createClient();
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+        return { error: 'Not signed in.' };
+    }
+
+    const nowISO = new Date().toISOString();
+    const { error } = await supabase
+        .from('guest_sessions')
+        .update({ recovery_notice_dismissed_at: nowISO })
+        .eq('user_id', currentUser.id)
+        .eq('recovery_source', 'recovery_link')
+        .is('recovery_notice_dismissed_at', null);
+
+    if (error && error.code !== '42703' && error.code !== 'PGRST204' && error.code !== '42P01') {
+        console.warn('Could not dismiss recovery alert:', error);
+    }
+
+    revalidatePath('/dashboard');
+    return { success: true };
+}
+
+

@@ -1,6 +1,7 @@
 import AuthForm from '@/components/auth-form';
 import { Suspense } from 'react';
 import { createClient } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/auth/require-user';
 import { redirect } from 'next/navigation';
 
 export default async function LoginPage() {
@@ -8,7 +9,8 @@ export default async function LoginPage() {
   const { data: { user } } = await supabase.auth.getUser();
 
   if (user) {
-    redirect('/dashboard');
+    const profile = await getCurrentUser();
+    redirect(profile ? '/dashboard' : '/link-account');
   }
 
   return (

@@ -297,6 +297,7 @@ export type PendingPayoutOtpRequest = {
   id: string;
   user_id: string;
   group_id: string | null;
+  purpose?: string;
   delivery_channel: string;
   status: string;
   created_at: string;
@@ -391,11 +392,19 @@ function RegisterPayoutAccountDialog({
 
   const handleRevealOwn = () => {
     startRevealOwnTransition(async () => {
-      const res = await revealOwnPayoutAccount({ groupId });
+      const res = await revealOwnPayoutAccount({
+        groupId,
+        accountId: editingAccount?.id,
+        verificationPhone: verificationPhone || undefined,
+        currentAccountLast4: currentAccountLast4 || undefined,
+        otpCode: otpCode || undefined,
+      });
       if (res?.error || !res?.account) {
         toast({
           variant: 'destructive',
-          title: 'Could not reveal account details',
+          title: res?.requiresAdditionalAuth
+            ? 'Additional Verification Required'
+            : 'Could not reveal account details',
           description: res?.error || 'Unable to load your saved details.',
         });
         return;
@@ -411,7 +420,7 @@ function RegisterPayoutAccountDialog({
         verificationPhone: verificationPhone || undefined,
         currentAccountLast4,
       });
-      if (res?.error) {
+      if ('error' in res && res.error) {
         toast({
           variant: 'destructive',
           title: 'Verification request blocked',
@@ -419,13 +428,14 @@ function RegisterPayoutAccountDialog({
         });
         return;
       }
+      const otpMsg = 'message' in res ? res.message : undefined;
       setOtpRequestedNote(
-        res?.message ||
+        otpMsg ||
           'One-time verification code requested. Enter the 6-digit code once received.'
       );
       toast({
         title: 'Verification Code Requested',
-        description: res?.message || 'Enter the 6-digit code to unlock saving your updated bank details.',
+        description: otpMsg || 'Enter the 6-digit code to unlock saving your updated bank details.',
       });
       router.refresh();
     });
@@ -734,7 +744,7 @@ function SwitchActivePayoutDialog({
         verificationPhone: verificationPhone || undefined,
         currentAccountLast4,
       });
-      if (res?.error) {
+      if ('error' in res && res.error) {
         toast({
           variant: 'destructive',
           title: 'Could not request code',
@@ -742,7 +752,7 @@ function SwitchActivePayoutDialog({
         });
         return;
       }
-      setOtpNote(res?.message || 'Verification code requested.');
+      setOtpNote(('message' in res && res.message) || 'Verification code requested.');
     });
   };
 
@@ -6614,8 +6624,12 @@ export function RotationalGroupView({
                                   if (res?.error || !res?.account) {
                                     toast({
                                       variant: 'destructive',
-                                      title: 'Could not reveal account number',
-                                      description: res?.error || 'Unable to decrypt your saved details.',
+                                      title: res?.requiresAdditionalAuth
+                                        ? 'Additional Authorization Required'
+                                        : 'Could not reveal account number',
+                                      description: res?.requiresAdditionalAuth
+                                        ? 'Open "View / Update Payout Account" and confirm your registered phone, last 4 digits, or 6-digit OTP to reveal full details.'
+                                        : res?.error || 'Unable to decrypt your saved details.',
                                     });
                                     return;
                                   }
@@ -7171,24 +7185,30 @@ export function RotationalGroupView({
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <ShieldCheck className="h-4 w-4 text-amber-600" />
-                  Bank Change Verification Requests
+                  Account &amp; Bank Verification Requests
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Guest members changing their saved payout account need a 6-digit one-time code sent to their registered WhatsApp number.
+                  Guest members changing their saved payout account or recovering device access need a 6-digit one-time code sent to their registered WhatsApp number.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-2 text-xs">
                 {pendingPayoutOtpRequests.map((req) => {
                   const requester = memberMap.get(req.user_id);
+                  const isRecovery = req.purpose === 'guest_account_recovery';
                   return (
                     <div
                       key={req.id}
                       className="rounded-md border bg-background p-2.5 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
-                        <p className="font-medium text-foreground">
-                          {requester?.display_name || 'Member'}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-medium text-foreground">
+                            {requester?.display_name || 'Member'}
+                          </p>
+                          <Badge variant="outline" className="text-[10px]">
+                            {isRecovery ? 'Device Recovery' : 'Bank Update'}
+                          </Badge>
+                        </div>
                         <p className="text-[11px] text-muted-foreground">
                           Requested {new Date(req.created_at).toLocaleString()}
                         </p>
@@ -7204,6 +7224,9 @@ export function RotationalGroupView({
                             const res = await dispatchMemberPayoutOtp({
                               groupId,
                               targetUserId: req.user_id,
+                              purpose: isRecovery
+                                ? 'guest_account_recovery'
+                                : 'update_payout_account',
                             });
                             if (res?.error) {
                               toast({
