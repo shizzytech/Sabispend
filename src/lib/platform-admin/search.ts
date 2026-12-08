@@ -1,5 +1,6 @@
 import { createPrivilegedServerClient } from '@/lib/supabase/admin';
 import { isTableMissingError } from '@/lib/platform-admin/auth';
+import { maskPhoneNumber } from '@/lib/platform-admin/format';
 
 export interface PlatformSearchResultItem {
   id: string;
@@ -76,9 +77,9 @@ export async function runPlatformGlobalSearch(rawQuery: string): Promise<Platfor
         .limit(6),
       db
         .from('invites')
-        .select('id, token, group_id, group_name, invite_type, status, invited_phone_number')
+        .select('id, token, group_id, group_name, inviter_name, invite_type, status, invited_phone_number')
         .or(
-          `token.ilike.%${escaped}%,group_name.ilike.%${escaped}%,invited_phone_number.ilike.%${escaped}%`
+          `token.ilike.%${escaped}%,group_name.ilike.%${escaped}%,inviter_name.ilike.%${escaped}%,invited_phone_number.ilike.%${escaped}%`
         )
         .limit(6),
       db
@@ -155,13 +156,14 @@ export async function runPlatformGlobalSearch(rawQuery: string): Promise<Platfor
   });
 
   (invitesRes.data || []).forEach((inv) => {
+    const masked = maskPhoneNumber(inv.invited_phone_number);
     results.push({
       id: `invite-${inv.id}`,
       category: 'invite',
       title: `${inv.group_name || 'Group Invite'} (${inv.token})`,
-      subtitle: `${inv.invite_type} invite${inv.invited_phone_number ? ` • ${inv.invited_phone_number}` : ''}`,
+      subtitle: `${inv.invite_type === 'group' ? 'Reusable group' : 'Direct'} invite${masked ? ` • ${masked}` : ''}`,
       badge: inv.status,
-      href: `/platform-admin?section=invitations&q=${encodeURIComponent(inv.token)}`,
+      href: `/platform-admin/invitations/${inv.id}`,
     });
   });
 
@@ -173,7 +175,7 @@ export async function runPlatformGlobalSearch(rawQuery: string): Promise<Platfor
         title: `${t.ticket_number}: ${t.subject}`,
         subtitle: `Priority: ${t.priority}`,
         badge: t.status,
-        href: `/platform-admin?section=support&q=${encodeURIComponent(t.ticket_number)}`,
+        href: `/platform-admin/support/${t.id}`,
       });
     });
   }

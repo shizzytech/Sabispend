@@ -1,6 +1,22 @@
 import { createPrivilegedServerClient } from '@/lib/supabase/admin';
 import { isTableMissingError, type PlatformAdminRole } from '@/lib/platform-admin/auth';
 import { maskPhoneNumber } from '@/lib/platform-admin/format';
+import {
+  fetchFinancialOperationsMonitors,
+  type ContributionMonitorItem,
+  type FinancialAdjustmentRecord,
+  type PayoutMonitorItem,
+} from '@/lib/platform-admin/financial-ops';
+import type { IdentityReconciliationCaseItem } from '@/lib/platform-admin/identity-recovery';
+import {
+  fetchDisputesDashboardData,
+  type DisputeDashboardItem,
+} from '@/lib/platform-admin/disputes-ops';
+import {
+  fetchInvitationDashboardData,
+  type InvitationDashboardItem,
+  type InvitationDashboardStats,
+} from '@/lib/platform-admin/invites-ops';
 
 export type ControlCentreSection =
   | 'overview'
@@ -117,8 +133,16 @@ export interface PlatformControlCentreSnapshot {
     ownerIsGuest: boolean;
     memberCount: number;
     created_at: string;
+    activeCyclesCount: number;
     cycleStatus: string | null;
     savingsStatus: string | null;
+    groupStatus: 'active' | 'suspended' | 'archived' | 'restricted';
+    suspiciousFlagged: boolean;
+    openDisputesCount: number;
+    overdueContributionsCount: number;
+    pendingPayoutsCount: number;
+    hasInactiveAdmin: boolean;
+    suspectedFraud: boolean;
   }>;
   contributionsAndPayouts: {
     claims: Array<{
@@ -154,8 +178,24 @@ export interface PlatformControlCentreSnapshot {
       payout_status: string;
       due_date: string | null;
     }>;
+    contributionsMonitor: ContributionMonitorItem[];
+    payoutMonitor: PayoutMonitorItem[];
+    adjustmentsTableReady: boolean;
+    adjustments: FinancialAdjustmentRecord[];
   };
   recovery: {
+    stats: {
+      guestAccounts: number;
+      registeredAccounts: number;
+      guestsWithRecoveryCredentials: number;
+      accountsWithoutRecoveryCredentials: number;
+      failedRecoveryAttempts: number;
+      revokedRecoveryCredentials: number;
+      possibleDuplicateAccounts: number;
+      unresolvedIdentityDisputes: number;
+    };
+    reconciliationTableReady: boolean;
+    reconciliationCases: IdentityReconciliationCaseItem[];
     duplicatePhoneClusters: Array<{
       phoneSuffix: string;
       users: Array<{ id: string; display_name: string | null; phone_number: string | null; auth_id: string | null }>;
@@ -217,20 +257,34 @@ export interface PlatformControlCentreSnapshot {
     notes: string | null;
     created_at: string;
   }>;
+  disputesOps: {
+    disputeCasesTableReady: boolean;
+    timelineTableReady: boolean;
+    items: DisputeDashboardItem[];
+  };
+  invitesOps: {
+    stats: InvitationDashboardStats;
+    items: InvitationDashboardItem[];
+  };
   supportTickets: {
     tableReady: boolean;
+    messagesTableReady: boolean;
     items: Array<{
       id: string;
       ticket_number: string;
       user_id: string | null;
+      memberName: string | null;
       group_id: string | null;
+      groupName: string | null;
       category: string;
+      subcategory: string | null;
       priority: string;
       status: string;
       subject: string;
       description: string | null;
       assigned_admin_email: string | null;
       created_at: string;
+      updated_at: string;
     }>;
   };
   platformSettings: {
@@ -325,6 +379,12 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
     adminAuditRes,
     platformAdminsRes,
     moderationStatesRes,
+    groupModerationStatesRes,
+    supportMessagesCheckRes,
+    reconciliationCasesRes,
+    financialMonitors,
+    disputesOps,
+    invitesOps,
   ] = await Promise.all([
     db
       .from('users')
@@ -339,7 +399,7 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
     db.from('group_members').select('group_id, user_id').limit(2000),
     db.from('rotational_cycles').select('id, group_id, status, contribution_amount, description').limit(500),
     db.from('savings_plans').select('id, group_id, status').limit(500),
-    db.from('rotational_contributions').select('amount_due, amount_paid, status').limit(2000),
+    db.from('rotational_contributions').select('group_id, amount_due, amount_paid, status').limit(2000),
     db.from('expense_splits').select('amount, amount_paid, is_paid').limit(2000),
     db.from('expense_payments').select('id, group_id, user_id, amount, reference, payment_date, created_at').order('created_at', { ascending: false }).limit(500),
     db.from('expense_disbursements').select('amount').limit(1000),
@@ -354,11 +414,17 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
     db.from('guest_recovery_credentials').select('id, user_id, token_prefix, failed_attempts, last_used_at, revoked_at, created_at').order('created_at', { ascending: false }).limit(500),
     db.from('member_verification_codes').select('id, user_id, purpose, delivery_channel, status, attempts, created_at, expires_at').order('created_at', { ascending: false }).limit(200),
     db.from('security_audit_logs').select('id, user_id, event_type, created_at').order('created_at', { ascending: false }).limit(100),
-    db.from('support_tickets').select('id, ticket_number, user_id, group_id, category, priority, status, subject, description, assigned_admin_email, created_at').order('created_at', { ascending: false }).limit(200),
+    db.from('support_tickets').select('*').order('created_at', { ascending: false }).limit(200),
     db.from('platform_settings').select('key, value, description, updated_by, updated_at').order('key', { ascending: true }),
     db.from('platform_admin_audit_logs').select('id, admin_email, admin_role, action, target_type, target_id, reason, created_at').order('created_at', { ascending: false }).limit(100),
     db.from('platform_admins').select('id, email, display_name, role, is_active, granted_by, created_at').order('created_at', { ascending: false }),
     db.from('user_moderation_states').select('user_id, account_status, duplicate_flagged'),
+    db.from('group_moderation_states').select('group_id, group_status, suspicious_activity_flagged'),
+    db.from('support_ticket_messages').select('id').limit(1),
+    db.from('identity_reconciliation_cases').select('*').order('created_at', { ascending: false }).limit(100),
+    fetchFinancialOperationsMonitors(),
+    fetchDisputesDashboardData(),
+    fetchInvitationDashboardData(),
   ]);
 
   const dbLatencyMs = Date.now() - startedAt;
@@ -385,22 +451,36 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
   const securityLogsRaw = securityLogsRes.data || [];
 
   const supportTableReady = !isTableMissingError(supportTicketsRes.error);
+  const supportMessagesReady = !isTableMissingError(supportMessagesCheckRes.error);
+  const reconciliationTableReady = !isTableMissingError(reconciliationCasesRes.error);
   const settingsTableReady = !isTableMissingError(platformSettingsRes.error);
   const adminAuditReady = !isTableMissingError(adminAuditRes.error);
   const platformAdminsReady = !isTableMissingError(platformAdminsRes.error);
   const moderationTableReady = !isTableMissingError(moderationStatesRes.error);
+  const groupModerationReady = !isTableMissingError(groupModerationStatesRes.error);
 
   const supportTicketsRaw = supportTableReady ? supportTicketsRes.data || [] : [];
   const platformSettingsRaw = settingsTableReady ? platformSettingsRes.data || [] : [];
   const adminAuditRaw = adminAuditReady ? adminAuditRes.data || [] : [];
   const platformAdminsRaw = platformAdminsReady ? platformAdminsRes.data || [] : [];
   const moderationRowsRaw = moderationTableReady ? moderationStatesRes.data || [] : [];
+  const groupModRowsRaw = groupModerationReady ? groupModerationStatesRes.data || [] : [];
   const moderationByUserId = new Map(
     moderationRowsRaw.map((m) => [
       m.user_id as string,
       {
         accountStatus: (m.account_status as 'active' | 'restricted' | 'suspended') || 'active',
         duplicateFlagged: Boolean(m.duplicate_flagged),
+      },
+    ])
+  );
+  const moderationByGroupId = new Map(
+    groupModRowsRaw.map((m) => [
+      m.group_id as string,
+      {
+        groupStatus:
+          (m.group_status as 'active' | 'suspended' | 'archived' | 'restricted') || 'active',
+        suspiciousFlagged: Boolean(m.suspicious_activity_flagged),
       },
     ])
   );
@@ -508,7 +588,7 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
   const pendingPayoutsCount = pendingPayoutRounds.length + pendingWithdrawals.length;
 
   const openSupportTicketsCount = supportTicketsRaw.filter(
-    (t) => t.status === 'open' || t.status === 'in_progress' || t.status === 'waiting_on_user'
+    (t) => t.status !== 'resolved' && t.status !== 'closed'
   ).length;
 
   // Clickable Operational Alerts
@@ -624,6 +704,36 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
       table: 'user_moderation_states',
       ready: moderationTableReady,
       requiredFor: 'Member restriction/suspension status & duplicate flags',
+    },
+    {
+      table: 'group_moderation_states',
+      ready: groupModerationReady,
+      requiredFor: 'Group suspend/archive/restrict & suspicious activity flags',
+    },
+    {
+      table: 'financial_adjustments',
+      ready: financialMonitors.adjustmentsTableReady,
+      requiredFor: 'Controlled financial corrections, reversals & approval log',
+    },
+    {
+      table: 'support_ticket_messages',
+      ready: supportMessagesReady,
+      requiredFor: 'Support Desk internal notes vs member-visible responses',
+    },
+    {
+      table: 'identity_reconciliation_cases',
+      ready: reconciliationTableReady,
+      requiredFor: 'Controlled account linking & duplicate reconciliation approvals',
+    },
+    {
+      table: 'dispute_cases',
+      ready: disputesOps.disputeCasesTableReady,
+      requiredFor: 'Control Centre dispute recordkeeping & status tracking',
+    },
+    {
+      table: 'dispute_timeline_entries',
+      ready: disputesOps.timelineTableReady,
+      requiredFor: 'Dispute investigation & documented resolution log',
     },
   ];
 
@@ -802,6 +912,35 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
     }),
     groups: groupsRaw.slice(0, 150).map((g) => {
       const owner = userById.get(g.owner_id);
+      const groupMod = moderationByGroupId.get(g.id);
+      const ownerMod = moderationByUserId.get(g.owner_id);
+      const activeCyclesCount =
+        cyclesRaw.filter((c) => c.group_id === g.id && c.status === 'active').length +
+        savingsPlansRaw.filter((s) => s.group_id === g.id && s.status === 'active').length;
+      const openDisputesCount =
+        defaultsRaw.filter((d) => d.group_id === g.id && d.status !== 'resolved').length +
+        claimsRaw.filter((c) => c.group_id === g.id && c.status === 'rejected').length;
+      const overdueContributionsCount = rotContribsRaw.filter(
+        (c) =>
+          (c as { group_id?: string }).group_id === g.id &&
+          (c.status === 'overdue' ||
+            Math.max(0, Number(c.amount_due || 0) - Number(c.amount_paid || 0)) > 0.01 &&
+              c.status === 'pending')
+      ).length;
+      const pendingPayoutsCountForGroup =
+        roundsRaw.filter((r) => r.group_id === g.id && r.payout_status === 'ready_for_payout')
+          .length +
+        savingsWithdrawalsRaw.filter((w) => w.group_id === g.id && w.status === 'pending').length;
+      const hasInactiveAdmin =
+        !activeMemberIds.has(g.owner_id) || ownerMod?.accountStatus === 'suspended';
+      const rejectedInGroup = claimsRaw.filter(
+        (c) => c.group_id === g.id && c.status === 'rejected'
+      ).length;
+      const suspectedFraud =
+        Boolean(groupMod?.suspiciousFlagged) ||
+        rejectedInGroup >= 2 ||
+        (!owner?.auth_id && openDisputesCount > 0);
+
       return {
         id: g.id,
         name: g.name,
@@ -811,8 +950,16 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
         ownerIsGuest: !owner?.auth_id,
         memberCount: memberCountByGroup.get(g.id) || 0,
         created_at: g.created_at,
+        activeCyclesCount,
         cycleStatus: cycleByGroup.get(g.id)?.status ?? null,
         savingsStatus: savingsByGroup.get(g.id)?.status ?? null,
+        groupStatus: groupMod?.groupStatus || 'active',
+        suspiciousFlagged: Boolean(groupMod?.suspiciousFlagged),
+        openDisputesCount,
+        overdueContributionsCount,
+        pendingPayoutsCount: pendingPayoutsCountForGroup,
+        hasInactiveAdmin,
+        suspectedFraud,
       };
     }),
     contributionsAndPayouts: {
@@ -849,8 +996,60 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
         payout_status: r.payout_status,
         due_date: r.due_date,
       })),
+      contributionsMonitor: financialMonitors.contributionsMonitor,
+      payoutMonitor: financialMonitors.payoutMonitor,
+      adjustmentsTableReady: financialMonitors.adjustmentsTableReady,
+      adjustments: financialMonitors.adjustments,
     },
     recovery: {
+      stats: {
+        guestAccounts: guestMembers,
+        registeredAccounts: registeredMembers,
+        guestsWithRecoveryCredentials: usersRaw.filter(
+          (u) => !u.auth_id && activeRecoveryUserIds.has(u.id)
+        ).length,
+        accountsWithoutRecoveryCredentials: usersRaw.filter(
+          (u) => !u.auth_id && !activeRecoveryUserIds.has(u.id)
+        ).length,
+        failedRecoveryAttempts: recoveryCredsRaw.reduce(
+          (s, r) => s + Number(r.failed_attempts || 0),
+          0
+        ),
+        revokedRecoveryCredentials: recoveryCredsRaw.filter((r) => Boolean(r.revoked_at)).length,
+        possibleDuplicateAccounts: duplicatePhoneClusters.length,
+        unresolvedIdentityDisputes:
+          supportTicketsRaw.filter(
+            (t) =>
+              ['account', 'account_recovery'].includes((t.category || '').toLowerCase()) &&
+              t.status !== 'resolved' &&
+              t.status !== 'closed'
+          ).length +
+          verifCodesRaw.filter((v) => v.status === 'locked').length +
+          (reconciliationTableReady
+            ? (reconciliationCasesRes.data || []).filter(
+                (r) => r.status !== 'resolved' && r.status !== 'approved' && r.status !== 'rejected'
+              ).length
+            : 0),
+      },
+      reconciliationTableReady,
+      reconciliationCases: reconciliationTableReady
+        ? (reconciliationCasesRes.data || []).map((r) => ({
+            id: r.id,
+            caseNumber: r.case_number,
+            primaryUserId: r.primary_user_id,
+            primaryMemberName: userById.get(r.primary_user_id)?.display_name || 'Member',
+            secondaryUserIds: Array.isArray(r.secondary_user_ids) ? r.secondary_user_ids : [],
+            caseType: r.case_type,
+            status: r.status,
+            reconciliationChecklist: (r.reconciliation_checklist || {}) as IdentityReconciliationCaseItem['reconciliationChecklist'],
+            reason: r.reason,
+            requestedByEmail: r.requested_by_email,
+            approvedByEmail: r.approved_by_email,
+            approvedAt: r.approved_at,
+            approvalNotes: r.approval_notes,
+            createdAt: r.created_at,
+          }))
+        : [],
       duplicatePhoneClusters,
       credentials: recoveryCredsRaw.slice(0, 100).map((r) => ({
         id: r.id,
@@ -896,9 +1095,28 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
       notes: d.notes,
       created_at: d.created_at,
     })),
+    disputesOps,
+    invitesOps,
     supportTickets: {
       tableReady: supportTableReady,
-      items: supportTicketsRaw,
+      messagesTableReady: supportMessagesReady,
+      items: supportTicketsRaw.map((t) => ({
+        id: t.id,
+        ticket_number: t.ticket_number,
+        user_id: t.user_id ?? null,
+        memberName: t.user_id ? userById.get(t.user_id)?.display_name || 'Member' : null,
+        group_id: t.group_id ?? null,
+        groupName: t.group_id ? groupById.get(t.group_id)?.name || 'Group' : null,
+        category: t.category || 'general',
+        subcategory: (t as { subcategory?: string | null }).subcategory ?? null,
+        priority: t.priority || 'medium',
+        status: t.status || 'new',
+        subject: t.subject,
+        description: t.description ?? null,
+        assigned_admin_email: t.assigned_admin_email ?? null,
+        created_at: t.created_at,
+        updated_at: (t as { updated_at?: string | null }).updated_at || t.created_at,
+      })),
     },
     platformSettings: {
       tableReady: settingsTableReady,

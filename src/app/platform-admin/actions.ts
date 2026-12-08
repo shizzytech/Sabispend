@@ -1,5 +1,6 @@
 'use server';
 
+import { randomBytes } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { createPrivilegedServerClient } from '@/lib/supabase/admin';
 import {
@@ -50,6 +51,7 @@ export async function revokePlatformInviteAction(inviteId: string, reason: strin
   });
 
   revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/invitations/${inviteId}`);
   return { success: true };
 }
 
@@ -130,11 +132,14 @@ export async function revokeRecoveryCredentialAdminAction(
 
 export async function createSupportTicketAction(input: {
   subject: string;
-  category: 'account_recovery' | 'contribution_dispute' | 'payout_issue' | 'invite_problem' | 'general';
+  category: string;
+  subcategory?: string;
   priority: 'low' | 'medium' | 'high' | 'urgent';
   description?: string;
   userId?: string;
   groupId?: string;
+  assignedAdminEmail?: string;
+  attachments?: Array<{ name: string; url: string }>;
 }) {
   const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
   if ('error' in auth) return { error: auth.error };
@@ -145,19 +150,68 @@ export async function createSupportTicketAction(input: {
   }
 
   const db = createPrivilegedServerClient();
-  const ticketNumber = `TKT-${Date.now().toString(36).toUpperCase()}`;
+  const { count: ticketCount } = await db
+    .from('support_tickets')
+    .select('id', { count: 'exact', head: true });
+  const seqNum = 1001 + (ticketCount || 0);
+  const ticketNumber = `#${seqNum}-${Math.floor(10 + Math.random() * 89)}`;
+  const assignedEmail = input.assignedAdminEmail?.trim() || auth.admin.email;
+  const initialStatus = input.assignedAdminEmail?.trim() ? 'assigned' : 'new';
 
-  const { error } = await db.from('support_tickets').insert({
+  const insertPayload: Record<string, unknown> = {
     ticket_number: ticketNumber,
     user_id: input.userId?.trim() || null,
     group_id: input.groupId?.trim() || null,
     category: input.category,
+    subcategory: input.subcategory?.trim() || null,
     priority: input.priority,
-    status: 'open',
+    status: initialStatus,
     subject,
     description: input.description?.trim() || null,
-    assigned_admin_email: auth.admin.email,
-  });
+    attachments: input.attachments || [],
+    assigned_admin_email: assignedEmail,
+  };
+
+  let { data: createdTicket, error } = await db
+    .from('support_tickets')
+    .insert(insertPayload)
+    .select('id, ticket_number')
+    .maybeSingle();
+
+  // Fallback if optional extended columns (subcategory/attachments) or status check aren't migrated yet
+  if (error && !isTableMissingError(error)) {
+    const legacyCategory = ['account_recovery', 'contribution_dispute', 'payout_issue', 'invite_problem', 'general'].includes(
+      input.category
+    )
+      ? input.category
+      : input.category === 'account'
+      ? 'account_recovery'
+      : input.category === 'groups'
+      ? 'invite_problem'
+      : input.category === 'contributions'
+      ? 'contribution_dispute'
+      : input.category === 'payouts'
+      ? 'payout_issue'
+      : 'general';
+
+    const retry = await db
+      .from('support_tickets')
+      .insert({
+        ticket_number: ticketNumber,
+        user_id: input.userId?.trim() || null,
+        group_id: input.groupId?.trim() || null,
+        category: legacyCategory,
+        priority: input.priority,
+        status: 'open',
+        subject,
+        description: input.description?.trim() || null,
+        assigned_admin_email: assignedEmail,
+      })
+      .select('id, ticket_number')
+      .maybeSingle();
+    createdTicket = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     if (isTableMissingError(error)) {
@@ -173,33 +227,81 @@ export async function createSupportTicketAction(input: {
     admin: auth.admin,
     action: 'support_ticket_created',
     targetType: 'support_ticket',
-    targetId: ticketNumber,
-    metadata: { category: input.category, priority: input.priority },
+    targetId: createdTicket?.id || ticketNumber,
+    metadata: {
+      ticket_number: ticketNumber,
+      category: input.category,
+      subcategory: input.subcategory || null,
+      priority: input.priority,
+    },
   });
 
   revalidatePath('/platform-admin');
-  return { success: true, ticketNumber };
+  return { success: true, ticketNumber, ticketId: createdTicket?.id };
 }
 
 export async function updateSupportTicketStatusAction(
   ticketId: string,
-  status: 'open' | 'in_progress' | 'waiting_on_user' | 'resolved' | 'closed',
-  resolutionNotes?: string
+  status: string,
+  resolutionSummary?: string,
+  options?: {
+    priority?: 'low' | 'medium' | 'high' | 'urgent';
+    assignedAdminEmail?: string | null;
+  }
 ) {
   const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
   if ('error' in auth) return { error: auth.error };
 
   const db = createPrivilegedServerClient();
   const now = new Date().toISOString();
-  const { error } = await db
+  const isFinal = status === 'resolved' || status === 'closed';
+  const summaryText = resolutionSummary?.trim() || null;
+
+  const updatePayload: Record<string, unknown> = {
+    status,
+    resolution_summary: summaryText,
+    resolution_notes: summaryText,
+    updated_at: now,
+    resolved_at: isFinal ? now : null,
+  };
+
+  if (options?.priority) {
+    updatePayload.priority = options.priority;
+  }
+  if (options?.assignedAdminEmail !== undefined) {
+    updatePayload.assigned_admin_email = options.assignedAdminEmail?.trim() || null;
+  }
+
+  let { error } = await db
     .from('support_tickets')
-    .update({
-      status,
-      resolution_notes: resolutionNotes?.trim() || null,
-      updated_at: now,
-      resolved_at: status === 'resolved' || status === 'closed' ? now : null,
-    })
+    .update(updatePayload)
     .eq('id', ticketId);
+
+  if (error && !isTableMissingError(error)) {
+    const legacyStatus =
+      status === 'new'
+        ? 'open'
+        : status === 'assigned' || status === 'investigating'
+        ? 'in_progress'
+        : status === 'awaiting_member'
+        ? 'waiting_on_user'
+        : status;
+
+    const retry = await db
+      .from('support_tickets')
+      .update({
+        status: legacyStatus,
+        resolution_notes: summaryText,
+        updated_at: now,
+        resolved_at: isFinal ? now : null,
+        ...(options?.priority ? { priority: options.priority } : {}),
+        ...(options?.assignedAdminEmail !== undefined
+          ? { assigned_admin_email: options.assignedAdminEmail?.trim() || null }
+          : {}),
+      })
+      .eq('id', ticketId);
+    error = retry.error;
+  }
 
   if (error) {
     return { error: error.message };
@@ -210,10 +312,80 @@ export async function updateSupportTicketStatusAction(
     action: `support_ticket_${status}`,
     targetType: 'support_ticket',
     targetId: ticketId,
-    reason: resolutionNotes?.trim() || undefined,
+    reason: summaryText || undefined,
   });
 
   revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/support/${ticketId}`);
+  return { success: true };
+}
+
+export async function addSupportTicketMessageAction(input: {
+  ticketId: string;
+  visibility: 'internal' | 'member_visible';
+  message: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanMessage = input.message.trim();
+  if (cleanMessage.length < 2) {
+    return { error: 'Message cannot be empty.' };
+  }
+
+  const attachments =
+    input.attachmentUrl && input.attachmentUrl.trim()
+      ? [
+          {
+            name: input.attachmentName?.trim() || input.attachmentUrl.trim(),
+            url: input.attachmentUrl.trim(),
+          },
+        ]
+      : [];
+
+  const db = createPrivilegedServerClient();
+  const now = new Date().toISOString();
+
+  const { error } = await db.from('support_ticket_messages').insert({
+    ticket_id: input.ticketId,
+    author_type: 'admin',
+    author_email: auth.admin.email,
+    author_name: auth.admin.displayName,
+    visibility: input.visibility,
+    message: cleanMessage,
+    attachment_urls: attachments,
+  });
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'support_ticket_messages table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  await db
+    .from('support_tickets')
+    .update({ updated_at: now })
+    .eq('id', input.ticketId);
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action:
+      input.visibility === 'internal'
+        ? 'support_internal_note_added'
+        : 'support_member_response_added',
+    targetType: 'support_ticket',
+    targetId: input.ticketId,
+    reason: input.visibility === 'internal' ? 'Internal note logged' : 'Member response sent',
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/support/${input.ticketId}`);
   return { success: true };
 }
 
@@ -634,5 +806,1200 @@ export async function updateMemberModerationProfileAction(input: {
       modErr && isTableMissingError(modErr)
         ? 'Name correction saved; run Control Centre SQL migration to persist account_status states.'
         : undefined,
+  };
+}
+
+export async function manageGroupGovernanceAction(input: {
+  groupId: string;
+  mode: 'suspend' | 'archive' | 'restore' | 'restrict' | 'flag_suspicious' | 'clear_suspicious';
+  restrictedOperations?: string[];
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an operational audit reason.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const now = new Date().toISOString();
+
+  const { data: existingMod, error: existingErr } = await db
+    .from('group_moderation_states')
+    .select('group_status, suspicious_activity_flagged, restricted_operations')
+    .eq('group_id', input.groupId)
+    .maybeSingle();
+
+  if (existingErr && isTableMissingError(existingErr)) {
+    return {
+      error:
+        'group_moderation_states table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+    };
+  }
+
+  let nextStatus = existingMod?.group_status || 'active';
+  let nextSuspicious = Boolean(existingMod?.suspicious_activity_flagged);
+  let nextRestricted = Array.isArray(existingMod?.restricted_operations)
+    ? (existingMod.restricted_operations as string[])
+    : [];
+
+  if (input.mode === 'suspend') nextStatus = 'suspended';
+  if (input.mode === 'archive') nextStatus = 'archived';
+  if (input.mode === 'restore') {
+    nextStatus = 'active';
+    nextRestricted = [];
+  }
+  if (input.mode === 'restrict') {
+    nextStatus = 'restricted';
+    nextRestricted = input.restrictedOperations || [];
+  }
+  if (input.mode === 'flag_suspicious') nextSuspicious = true;
+  if (input.mode === 'clear_suspicious') nextSuspicious = false;
+
+  const { error } = await db.from('group_moderation_states').upsert(
+    {
+      group_id: input.groupId,
+      group_status: nextStatus,
+      suspicious_activity_flagged: nextSuspicious,
+      restricted_operations: nextRestricted,
+      status_reason: cleanReason,
+      updated_by: auth.admin.email,
+      updated_at: now,
+    },
+    { onConflict: 'group_id' }
+  );
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `group_${input.mode}`,
+    targetType: 'group',
+    targetId: input.groupId,
+    reason: cleanReason,
+    metadata: {
+      group_id: input.groupId,
+      group_status: nextStatus,
+      suspicious_activity_flagged: nextSuspicious,
+      restricted_operations: nextRestricted,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/groups/${input.groupId}`);
+  return { success: true };
+}
+
+export async function investigateOrEscalateGroupAction(input: {
+  groupId: string;
+  mode: 'investigate_complaint' | 'escalate_dispute';
+  subject: string;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanSubject = input.subject.trim();
+  const cleanReason = input.reason.trim();
+  if (cleanSubject.length < 3 || cleanReason.length < 3) {
+    return { error: 'Please provide both a subject and detailed investigation notes.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const ticketNumber = `TKT-${Date.now().toString(36).toUpperCase()}`;
+
+  const { error: ticketErr } = await db.from('support_tickets').insert({
+    ticket_number: ticketNumber,
+    group_id: input.groupId,
+    category: input.mode === 'escalate_dispute' ? 'contribution_dispute' : 'general',
+    priority: input.mode === 'escalate_dispute' ? 'urgent' : 'high',
+    status: 'open',
+    subject: cleanSubject,
+    description: cleanReason,
+    assigned_admin_email: auth.admin.email,
+  });
+
+  if (ticketErr && isTableMissingError(ticketErr)) {
+    return {
+      error:
+        'support_tickets table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+    };
+  }
+
+  if (ticketErr) {
+    return { error: ticketErr.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `group_${input.mode}`,
+    targetType: 'group',
+    targetId: input.groupId,
+    reason: cleanReason,
+    metadata: { group_id: input.groupId, ticket_number: ticketNumber },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/groups/${input.groupId}`);
+  return { success: true, ticketNumber };
+}
+
+export async function createFinancialInvestigationAction(input: {
+  source: 'rotational' | 'savings';
+  contributionId: string;
+  userId: string;
+  groupId: string;
+  subject: string;
+  notes: string;
+  markResolved?: boolean;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanSubject = input.subject.trim();
+  const cleanNotes = input.notes.trim();
+  if (cleanSubject.length < 3 || cleanNotes.length < 3) {
+    return { error: 'Subject and investigation notes are required.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const now = new Date().toISOString();
+  const ticketNumber = `FIN-${Date.now().toString(36).toUpperCase()}`;
+
+  const { error: ticketErr } = await db.from('support_tickets').insert({
+    ticket_number: ticketNumber,
+    user_id: input.userId,
+    group_id: input.groupId,
+    category: 'contribution_dispute',
+    priority: 'high',
+    status: input.markResolved ? 'resolved' : 'in_progress',
+    subject: cleanSubject,
+    description: `[${input.source}:${input.contributionId}] ${cleanNotes}`,
+    resolution_notes: input.markResolved ? cleanNotes : null,
+    assigned_admin_email: auth.admin.email,
+    resolved_at: input.markResolved ? now : null,
+  });
+
+  if (ticketErr && isTableMissingError(ticketErr)) {
+    return {
+      error:
+        'support_tickets table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+    };
+  }
+
+  if (ticketErr) {
+    return { error: ticketErr.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: input.markResolved
+      ? 'financial_investigation_resolved'
+      : 'financial_investigation_opened',
+    targetType: `${input.source}_contribution`,
+    targetId: input.contributionId,
+    reason: cleanNotes,
+    metadata: {
+      user_id: input.userId,
+      group_id: input.groupId,
+      ticket_number: ticketNumber,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/contributions/${input.source}/${input.contributionId}`);
+  return { success: true, ticketNumber };
+}
+
+export async function requestFinancialAdjustmentAction(input: {
+  source: 'rotational' | 'savings';
+  targetId: string;
+  userId: string;
+  groupId: string;
+  adjustmentType: 'correction' | 'reversal' | 'dispute_hold' | 'reconciliation_note';
+  amountDelta: number;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 5) {
+    return { error: 'Provide a clear audit reason (at least 5 characters) for this adjustment record.' };
+  }
+
+  const targetType =
+    input.source === 'rotational' ? 'rotational_contribution' : 'savings_contribution';
+  const db = createPrivilegedServerClient();
+
+  const { error } = await db.from('financial_adjustments').insert({
+    target_type: targetType,
+    target_id: input.targetId,
+    group_id: input.groupId,
+    user_id: input.userId,
+    adjustment_type: input.adjustmentType,
+    amount_delta: Number(input.amountDelta || 0),
+    reason: cleanReason,
+    status: 'pending_approval',
+    requested_by_email: auth.admin.email,
+    requested_by_role: auth.admin.role,
+  });
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'financial_adjustments table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'financial_adjustment_requested',
+    targetType,
+    targetId: input.targetId,
+    reason: cleanReason,
+    metadata: {
+      adjustment_type: input.adjustmentType,
+      amount_delta: Number(input.amountDelta || 0),
+      user_id: input.userId,
+      group_id: input.groupId,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/contributions/${input.source}/${input.targetId}`);
+  return { success: true };
+}
+
+export async function reviewFinancialAdjustmentAction(input: {
+  adjustmentId: string;
+  decision: 'approved' | 'rejected';
+  notes: string;
+  source?: 'rotational' | 'savings';
+  targetId?: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanNotes = input.notes.trim();
+  if (cleanNotes.length < 3) {
+    return { error: 'Approval or rejection notes are required.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { error } = await db
+    .from('financial_adjustments')
+    .update({
+      status: input.decision,
+      approved_by_email: auth.admin.email,
+      approved_at: new Date().toISOString(),
+      approval_notes: cleanNotes,
+    })
+    .eq('id', input.adjustmentId)
+    .eq('status', 'pending_approval');
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `financial_adjustment_${input.decision}`,
+    targetType: 'financial_adjustment',
+    targetId: input.adjustmentId,
+    reason: cleanNotes,
+  });
+
+  revalidatePath('/platform-admin');
+  if (input.source && input.targetId) {
+    revalidatePath(`/platform-admin/contributions/${input.source}/${input.targetId}`);
+  }
+  return { success: true };
+}
+
+export async function resetRecoveryLockoutAdminAction(
+  credentialId: string,
+  userId: string,
+  reason: string
+) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an operational audit reason.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { error } = await db
+    .from('guest_recovery_credentials')
+    .update({ failed_attempts: 0, updated_at: new Date().toISOString() })
+    .eq('id', credentialId)
+    .eq('user_id', userId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  await db.from('security_audit_logs').insert({
+    user_id: userId,
+    event_type: 'admin_cleared_recovery_lockout',
+    metadata: { admin_email: auth.admin.email, credential_id: credentialId, reason: cleanReason },
+  });
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'recovery_lockout_cleared',
+    targetType: 'guest_recovery_credential',
+    targetId: credentialId,
+    reason: cleanReason,
+    metadata: { user_id: userId },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/users/${userId}`);
+  return { success: true };
+}
+
+export async function manageVerificationCodeAdminAction(input: {
+  codeId: string;
+  userId: string;
+  nextStatus: 'sent' | 'superseded';
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an operational audit reason.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { error } = await db
+    .from('member_verification_codes')
+    .update({ status: input.nextStatus })
+    .eq('id', input.codeId)
+    .eq('user_id', input.userId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `verification_code_marked_${input.nextStatus}`,
+    targetType: 'member_verification_code',
+    targetId: input.codeId,
+    reason: cleanReason,
+    metadata: { user_id: input.userId },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true };
+}
+
+export async function cleanupExpiredInvitesAdminAction(reason: string) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an operational audit reason.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const nowIso = new Date().toISOString();
+  const { data: updatedRows, error } = await db
+    .from('invites')
+    .update({ status: 'expired' })
+    .eq('status', 'active')
+    .lt('expires_at', nowIso)
+    .select('id');
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  const count = (updatedRows || []).length;
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'stale_invites_marked_expired',
+    targetType: 'invites',
+    targetId: `${count}_rows`,
+    reason: cleanReason,
+    metadata: { updated_count: count },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true, count };
+}
+
+export async function escalateDefaultDisputeAction(input: {
+  defaultId: string;
+  groupId: string;
+  userId: string;
+  memberName: string;
+  groupName: string;
+  amountOwed: number;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Escalation notes are required.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const ticketNumber = `DSP-${Date.now().toString(36).toUpperCase()}`;
+
+  const { error: ticketErr } = await db.from('support_tickets').insert({
+    ticket_number: ticketNumber,
+    user_id: input.userId,
+    group_id: input.groupId,
+    category: 'contribution_dispute',
+    priority: 'urgent',
+    status: 'open',
+    subject: `Escalated default dispute: ${input.memberName} in ${input.groupName} (₦${input.amountOwed.toLocaleString()})`,
+    description: `[default:${input.defaultId}] ${cleanReason}`,
+    assigned_admin_email: auth.admin.email,
+  });
+
+  if (ticketErr && isTableMissingError(ticketErr)) {
+    return {
+      error:
+        'support_tickets table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+    };
+  }
+  if (ticketErr) {
+    return { error: ticketErr.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'default_dispute_escalated',
+    targetType: 'rotational_default',
+    targetId: input.defaultId,
+    reason: cleanReason,
+    metadata: { user_id: input.userId, group_id: input.groupId, ticket_number: ticketNumber },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true, ticketNumber };
+}
+
+export async function createIdentityReconciliationAction(input: {
+  primaryUserId: string;
+  secondaryUserIds: string[];
+  caseType:
+    | 'recovery_assistance'
+    | 'duplicate_investigation'
+    | 'controlled_linking'
+    | 'ownership_escalation';
+  checklist: {
+    ownershipConfirmed: boolean;
+    obligationsReviewed: boolean;
+    payoutsChecked: boolean;
+    notes?: string;
+  };
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 5) {
+    return { error: 'Please provide detailed reconciliation justification (min 5 chars).' };
+  }
+
+  if (
+    input.caseType === 'controlled_linking' &&
+    (!input.checklist.ownershipConfirmed ||
+      !input.checklist.obligationsReviewed ||
+      !input.checklist.payoutsChecked)
+  ) {
+    return {
+      error:
+        'All three reconciliation checks (ownership, obligations, and payouts) must be verified before requesting controlled account linking.',
+    };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { count } = await db
+    .from('identity_reconciliation_cases')
+    .select('id', { count: 'exact', head: true });
+  const caseNumber = `REC-${1001 + (count || 0)}-${Math.floor(10 + Math.random() * 89)}`;
+
+  const status =
+    input.caseType === 'controlled_linking'
+      ? 'pending_approval'
+      : input.checklist.ownershipConfirmed
+      ? 'ownership_verified'
+      : 'investigating';
+
+  const { error } = await db.from('identity_reconciliation_cases').insert({
+    case_number: caseNumber,
+    primary_user_id: input.primaryUserId,
+    secondary_user_ids: input.secondaryUserIds,
+    case_type: input.caseType,
+    status,
+    reconciliation_checklist: input.checklist,
+    reason: cleanReason,
+    requested_by_email: auth.admin.email,
+  });
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'identity_reconciliation_cases table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  await db.from('security_audit_logs').insert({
+    user_id: input.primaryUserId,
+    event_type: `admin_${input.caseType}_opened`,
+    metadata: {
+      case_number: caseNumber,
+      secondary_user_ids: input.secondaryUserIds,
+      admin_email: auth.admin.email,
+    },
+  });
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `identity_case_${input.caseType}`,
+    targetType: 'user',
+    targetId: input.primaryUserId,
+    reason: cleanReason,
+    metadata: {
+      case_number: caseNumber,
+      secondary_user_ids: input.secondaryUserIds,
+      status,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/recovery/${input.primaryUserId}`);
+  return { success: true, caseNumber };
+}
+
+export async function reviewIdentityReconciliationAction(input: {
+  caseId: string;
+  decision: 'approved' | 'rejected' | 'resolved';
+  approvalNotes: string;
+  primaryUserId?: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanNotes = input.approvalNotes.trim();
+  if (cleanNotes.length < 3) {
+    return { error: 'Approval/resolution notes are required for audit trail.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const now = new Date().toISOString();
+
+  const { error } = await db
+    .from('identity_reconciliation_cases')
+    .update({
+      status: input.decision,
+      approved_by_email: auth.admin.email,
+      approved_at: now,
+      approval_notes: cleanNotes,
+      updated_at: now,
+    })
+    .eq('id', input.caseId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `identity_reconciliation_${input.decision}`,
+    targetType: 'identity_reconciliation_case',
+    targetId: input.caseId,
+    reason: cleanNotes,
+  });
+
+  revalidatePath('/platform-admin');
+  if (input.primaryUserId) {
+    revalidatePath(`/platform-admin/recovery/${input.primaryUserId}`);
+  }
+  return { success: true };
+}
+
+export async function recordPlatformDisputeAction(input: {
+  userId: string;
+  groupId: string;
+  disputeType: 'default_dispute' | 'missing_payment' | 'payout_dispute' | 'admin_conduct' | 'other';
+  amountOutstanding: number;
+  memberExplanation: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanNotes = input.memberExplanation.trim();
+  if (cleanNotes.length < 5) {
+    return { error: 'Please record a clear explanation or dispute summary.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { count } = await db.from('dispute_cases').select('id', { count: 'exact', head: true });
+  const caseNumber = `DSP-${1001 + (count || 0)}-${Math.floor(10 + Math.random() * 89)}`;
+
+  const { data: created, error } = await db
+    .from('dispute_cases')
+    .insert({
+      case_number: caseNumber,
+      group_id: input.groupId,
+      user_id: input.userId,
+      dispute_type: input.disputeType,
+      amount_outstanding: Math.max(0, Number(input.amountOutstanding || 0)),
+      status: 'under_review',
+      member_explanation: cleanNotes,
+      created_by_email: auth.admin.email,
+    })
+    .select('id')
+    .maybeSingle();
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'dispute_cases table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  if (created?.id) {
+    await db.from('dispute_timeline_entries').insert({
+      dispute_case_id: created.id,
+      entry_type: 'member_explanation',
+      actor_email: auth.admin.email,
+      actor_role: auth.admin.role,
+      notes: cleanNotes,
+    });
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'dispute_recorded',
+    targetType: 'dispute_case',
+    targetId: created?.id || caseNumber,
+    reason: cleanNotes,
+    metadata: { user_id: input.userId, group_id: input.groupId },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true, caseNumber, caseId: created?.id };
+}
+
+export async function performDisputeWorkflowAction(input: {
+  kind: 'default' | 'case';
+  targetId: string;
+  defaultId: string | null;
+  disputeCaseId: string | null;
+  userId: string;
+  groupId: string;
+  actionType:
+    | 'open_investigation'
+    | 'request_info'
+    | 'member_explanation'
+    | 'escalate'
+    | 'documented_resolution_partial'
+    | 'documented_resolution_full'
+    | 'restrict_operations';
+  notes: string;
+  restrictedOperations?: string[];
+  restrictMemberAccount?: boolean;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanNotes = input.notes.trim();
+  if (cleanNotes.length < 3) {
+    return { error: 'Operational notes / audit justification are required.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const now = new Date().toISOString();
+  let activeCaseId = input.disputeCaseId;
+
+  const statusMap: Record<typeof input.actionType, string> = {
+    open_investigation: 'under_review',
+    request_info: 'awaiting_info',
+    member_explanation: 'under_review',
+    escalate: 'escalated',
+    documented_resolution_partial: 'partially_resolved',
+    documented_resolution_full: 'resolved',
+    restrict_operations: 'under_review',
+  };
+
+  // Ensure a dispute_cases record exists when operating on a rotational_defaults row
+  if (!activeCaseId && input.defaultId) {
+    const { data: defRow } = await db
+      .from('rotational_defaults')
+      .select('cycle_id, round_id, contribution_id, amount_owed')
+      .eq('id', input.defaultId)
+      .maybeSingle();
+
+    const { count } = await db
+      .from('dispute_cases')
+      .select('id', { count: 'exact', head: true });
+    const caseNumber = `DSP-${1001 + (count || 0)}-${Math.floor(10 + Math.random() * 89)}`;
+
+    const { data: createdCase, error: createCaseErr } = await db
+      .from('dispute_cases')
+      .insert({
+        case_number: caseNumber,
+        default_id: input.defaultId,
+        group_id: input.groupId,
+        user_id: input.userId,
+        cycle_id: defRow?.cycle_id ?? null,
+        round_id: defRow?.round_id ?? null,
+        contribution_id: defRow?.contribution_id ?? null,
+        dispute_type: 'default_dispute',
+        amount_outstanding: Number(defRow?.amount_owed || 0),
+        status: statusMap[input.actionType],
+        created_by_email: auth.admin.email,
+      })
+      .select('id')
+      .maybeSingle();
+
+    if (createCaseErr && isTableMissingError(createCaseErr)) {
+      return {
+        error:
+          'dispute_cases / dispute_timeline_entries tables are not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+      };
+    }
+
+    if (createdCase?.id) activeCaseId = createdCase.id;
+  } else if (activeCaseId) {
+    const updates: Record<string, unknown> = {
+      status: statusMap[input.actionType],
+      updated_at: now,
+    };
+    if (input.actionType === 'member_explanation') {
+      updates.member_explanation = cleanNotes;
+    }
+    if (
+      input.actionType === 'documented_resolution_partial' ||
+      input.actionType === 'documented_resolution_full'
+    ) {
+      updates.resolution_summary = cleanNotes;
+      if (input.actionType === 'documented_resolution_full') {
+        updates.resolved_at = now;
+      }
+    }
+    if (input.actionType === 'restrict_operations' && input.restrictedOperations) {
+      updates.restricted_operations = input.restrictedOperations;
+    }
+
+    const { error: updErr } = await db
+      .from('dispute_cases')
+      .update(updates)
+      .eq('id', activeCaseId);
+    if (updErr) return { error: updErr.message };
+  }
+
+  const timelineEntryType =
+    input.actionType === 'documented_resolution_partial' ||
+    input.actionType === 'documented_resolution_full'
+      ? 'documented_resolution'
+      : input.actionType === 'restrict_operations'
+      ? 'operation_restriction'
+      : input.actionType;
+
+  await db.from('dispute_timeline_entries').insert({
+    dispute_case_id: activeCaseId,
+    default_id: input.defaultId,
+    entry_type: timelineEntryType,
+    actor_email: auth.admin.email,
+    actor_role: auth.admin.role,
+    notes: cleanNotes,
+  });
+
+  if (input.actionType === 'escalate') {
+    await db.from('support_tickets').insert({
+      ticket_number: `DSP-${Date.now().toString(36).toUpperCase()}`,
+      user_id: input.userId,
+      group_id: input.groupId,
+      category: 'contributions',
+      subcategory: 'Payout dispute',
+      priority: 'urgent',
+      status: 'investigating',
+      subject: `Escalated dispute case (${activeCaseId || input.targetId})`,
+      description: cleanNotes,
+      assigned_admin_email: auth.admin.email,
+    });
+  }
+
+  if (input.actionType === 'restrict_operations') {
+    if (input.restrictedOperations && input.restrictedOperations.length > 0) {
+      await db.from('group_moderation_states').upsert(
+        {
+          group_id: input.groupId,
+          group_status: 'restricted',
+          restricted_operations: input.restrictedOperations,
+          status_reason: cleanNotes,
+          updated_by: auth.admin.email,
+          updated_at: now,
+        },
+        { onConflict: 'group_id' }
+      );
+    }
+    if (input.restrictMemberAccount) {
+      await db.from('user_moderation_states').upsert(
+        {
+          user_id: input.userId,
+          account_status: 'restricted',
+          status_reason: cleanNotes,
+          updated_by: auth.admin.email,
+          updated_at: now,
+        },
+        { onConflict: 'user_id' }
+      );
+    }
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `dispute_${input.actionType}`,
+    targetType: input.kind === 'default' ? 'rotational_default' : 'dispute_case',
+    targetId: input.targetId,
+    reason: cleanNotes,
+    metadata: {
+      user_id: input.userId,
+      group_id: input.groupId,
+      dispute_case_id: activeCaseId,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/disputes/${input.kind}/${input.targetId}`);
+  return { success: true };
+}
+
+export async function resendEligibleInviteAdminAction(input: {
+  inviteId: string;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an operational reason for audit logging.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: inv, error: fetchErr } = await db
+    .from('invites')
+    .select('id, token, group_id, group_name, invite_type, status, used_count, max_uses, expires_at, target_user_id')
+    .eq('id', input.inviteId)
+    .maybeSingle();
+
+  if (fetchErr || !inv) {
+    return { error: fetchErr?.message || 'Invitation not found.' };
+  }
+
+  const isExpiredByDate = Boolean(
+    inv.expires_at && new Date(inv.expires_at).getTime() < Date.now()
+  );
+  const usedCount = Number(inv.used_count || 0);
+  const maxUses =
+    inv.max_uses === null || inv.max_uses === undefined ? null : Number(inv.max_uses);
+  const isUsageExhausted = maxUses !== null && usedCount >= maxUses;
+
+  if (inv.status !== 'active' || isExpiredByDate || isUsageExhausted) {
+    return {
+      error:
+        'This invitation is not eligible for resending. Extend its expiry or generate a replacement invitation instead.',
+    };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'invite_resent_by_admin',
+    targetType: 'invite',
+    targetId: inv.id,
+    reason: cleanReason,
+    metadata: {
+      group_id: inv.group_id,
+      invite_type: inv.invite_type,
+      target_user_id: inv.target_user_id || null,
+      token: inv.token,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/invitations/${inv.id}`);
+  return {
+    success: true,
+    token: inv.token,
+    invitePath: `/i/${inv.token}`,
+  };
+}
+
+export async function extendInviteExpiryAction(input: {
+  inviteId: string;
+  extendDays: number;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an operational reason for extending expiry.' };
+  }
+
+  const days = Math.round(Number(input.extendDays));
+  if (!Number.isFinite(days) || days < 1 || days > 90) {
+    return { error: 'Extension window must be between 1 and 90 days.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: inv, error: fetchErr } = await db
+    .from('invites')
+    .select('id, token, group_id, status, used_count, max_uses, expires_at')
+    .eq('id', input.inviteId)
+    .maybeSingle();
+
+  if (fetchErr || !inv) {
+    return { error: fetchErr?.message || 'Invitation not found.' };
+  }
+
+  if (inv.status === 'revoked' || inv.status === 'accepted' || inv.status === 'declined') {
+    return {
+      error: `Cannot extend a "${inv.status}" invitation. Generate a replacement invitation instead.`,
+    };
+  }
+
+  const usedCount = Number(inv.used_count || 0);
+  const maxUses =
+    inv.max_uses === null || inv.max_uses === undefined ? null : Number(inv.max_uses);
+  if (maxUses !== null && usedCount >= maxUses) {
+    return {
+      error: 'Invitation usage cap has already been reached. Generate a replacement invitation instead.',
+    };
+  }
+
+  const baseMs = Math.max(
+    Date.now(),
+    inv.expires_at ? new Date(inv.expires_at).getTime() : Date.now()
+  );
+  const newExpiresAt = new Date(baseMs + days * 24 * 60 * 60 * 1000).toISOString();
+
+  const { error: updateErr } = await db
+    .from('invites')
+    .update({
+      expires_at: newExpiresAt,
+      status: 'active',
+    })
+    .eq('id', inv.id);
+
+  if (updateErr) {
+    return { error: updateErr.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'invite_expiry_extended',
+    targetType: 'invite',
+    targetId: inv.id,
+    reason: cleanReason,
+    metadata: {
+      group_id: inv.group_id,
+      extend_days: days,
+      previous_status: inv.status,
+      new_expires_at: newExpiresAt,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/invitations/${inv.id}`);
+  return { success: true, expiresAt: newExpiresAt };
+}
+
+export async function replaceInviteAdminAction(input: {
+  inviteId: string;
+  extendDays?: number;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an operational reason before generating a replacement.' };
+  }
+
+  const days = Math.round(Number(input.extendDays ?? 7));
+  if (!Number.isFinite(days) || days < 1 || days > 90) {
+    return { error: 'Replacement expiry must be between 1 and 90 days.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: orig, error: fetchErr } = await db
+    .from('invites')
+    .select(
+      'id, token, group_id, invited_by, group_name, inviter_name, invite_type, target_user_id, invited_phone_number, role, max_uses, status'
+    )
+    .eq('id', input.inviteId)
+    .maybeSingle();
+
+  if (fetchErr || !orig) {
+    return { error: fetchErr?.message || 'Original invitation not found.' };
+  }
+
+  if (orig.status === 'active' || orig.status === 'expired') {
+    await db
+      .from('invites')
+      .update({ status: 'revoked' })
+      .eq('id', orig.id);
+  }
+
+  const newToken = randomBytes(5).toString('hex');
+  const newExpiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+  const isGroupInvite = orig.invite_type === 'group';
+
+  const { data: inserted, error: insertErr } = await db
+    .from('invites')
+    .insert({
+      token: newToken,
+      group_id: orig.group_id,
+      invited_by: orig.invited_by,
+      group_name: orig.group_name,
+      inviter_name: orig.inviter_name || 'SabiSpend Support',
+      invite_type: isGroupInvite ? 'group' : 'direct',
+      target_user_id: isGroupInvite ? null : orig.target_user_id,
+      invited_phone_number: isGroupInvite ? null : orig.invited_phone_number,
+      role: orig.role || 'member',
+      max_uses: isGroupInvite ? null : orig.max_uses || 1,
+      used_count: 0,
+      status: 'active',
+      expires_at: newExpiresAt,
+    })
+    .select('id, token')
+    .single();
+
+  if (insertErr || !inserted) {
+    return { error: insertErr?.message || 'Could not create replacement invitation.' };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'invite_replacement_generated',
+    targetType: 'invite',
+    targetId: inserted.id,
+    reason: cleanReason,
+    metadata: {
+      replaced_invite_id: orig.id,
+      replaced_token: orig.token,
+      new_token: inserted.token,
+      group_id: orig.group_id,
+      invite_type: orig.invite_type,
+      expires_at: newExpiresAt,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/invitations/${orig.id}`);
+  revalidatePath(`/platform-admin/invitations/${inserted.id}`);
+  return {
+    success: true,
+    newInviteId: inserted.id,
+    token: inserted.token,
+    invitePath: `/i/${inserted.token}`,
+  };
+}
+
+export async function investigateFailedInviteAction(input: {
+  inviteId: string;
+  notes: string;
+  priority?: 'high' | 'urgent';
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanNotes = input.notes.trim();
+  if (cleanNotes.length < 3) {
+    return { error: 'Please record investigation findings or member complaint notes.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: inv, error: fetchErr } = await db
+    .from('invites')
+    .select('id, token, group_id, group_name, target_user_id, invite_type, status')
+    .eq('id', input.inviteId)
+    .maybeSingle();
+
+  if (fetchErr || !inv) {
+    return { error: fetchErr?.message || 'Invitation not found.' };
+  }
+
+  const ticketNumber = `INV-${Date.now().toString(36).toUpperCase()}`;
+  const { data: insertedTicket, error: ticketErr } = await db
+    .from('support_tickets')
+    .insert({
+      ticket_number: ticketNumber,
+      user_id: inv.target_user_id || null,
+      group_id: inv.group_id,
+      category: 'groups',
+      subcategory: 'Invitation not working',
+      priority: input.priority === 'urgent' ? 'urgent' : 'high',
+      status: 'investigating',
+      subject: `Failed invitation investigation: ${inv.group_name || 'Group'} (${inv.token})`,
+      description: `[invite:${inv.id}] [token:${inv.token}] [type:${inv.invite_type}] [status:${inv.status}] ${cleanNotes}`,
+      assigned_admin_email: auth.admin.email,
+    })
+    .select('id, ticket_number')
+    .single();
+
+  if (ticketErr && isTableMissingError(ticketErr)) {
+    return {
+      error:
+        'support_tickets table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+    };
+  }
+  if (ticketErr || !insertedTicket) {
+    return { error: ticketErr?.message || 'Could not log investigation ticket.' };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'invite_failed_acceptance_investigated',
+    targetType: 'invite',
+    targetId: inv.id,
+    reason: cleanNotes,
+    metadata: {
+      group_id: inv.group_id,
+      ticket_id: insertedTicket.id,
+      ticket_number: insertedTicket.ticket_number,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  revalidatePath(`/platform-admin/invitations/${inv.id}`);
+  return {
+    success: true,
+    ticketId: insertedTicket.id,
+    ticketNumber: insertedTicket.ticket_number,
   };
 }
