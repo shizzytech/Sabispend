@@ -28,6 +28,7 @@ import { useToast } from '@/hooks/use-toast';
 import { performDisputeWorkflowAction } from '@/app/platform-admin/actions';
 import type { DisputeInvestigationDetail } from '@/lib/platform-admin/disputes-ops';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDate, formatAdminDateTime } from '@/lib/platform-admin/format';
 import {
   ArrowLeft,
   CalendarClock,
@@ -292,7 +293,7 @@ export function DisputeInvestigationView({
                       <Badge variant="outline" className="text-[10px]">{p.status}</Badge>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {new Date(p.createdAt).toLocaleDateString()}
+                      {formatAdminDate(p.createdAt)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -333,7 +334,7 @@ export function DisputeInvestigationView({
                       <Badge variant="default" className="text-[10px]">{p.status}</Badge>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {p.paidAt ? new Date(p.paidAt).toLocaleDateString() : '—'}
+                      {formatAdminDate(p.paidAt)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -366,7 +367,7 @@ export function DisputeInvestigationView({
                   <div className="flex justify-between gap-2">
                     <Badge variant="outline" className="text-[10px]">{ex.source}</Badge>
                     <span className="text-[10px] text-muted-foreground">
-                      {new Date(ex.createdAt).toLocaleString()}
+                      {formatAdminDateTime(ex.createdAt)}
                     </span>
                   </div>
                   <p>{ex.text}</p>
@@ -521,7 +522,7 @@ export function DisputeInvestigationView({
                       {entry.entryType.replace(/_/g, ' ')}
                     </Badge>
                     <span className="text-[10px] text-muted-foreground">
-                      {new Date(entry.createdAt).toLocaleString()}
+                      {formatAdminDateTime(entry.createdAt)}
                     </span>
                   </div>
                   <p>{entry.notes}</p>

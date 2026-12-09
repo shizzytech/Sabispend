@@ -36,6 +36,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import type { PlatformMemberDetail } from '@/lib/platform-admin/member-detail';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDate, formatAdminDateTime } from '@/lib/platform-admin/format';
 import {
   createSupportTicketAction,
   initiateRecoveryAssistanceAdminAction,
@@ -338,7 +339,7 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
               <div className="rounded-lg border p-3.5 space-y-1">
                 <p className="text-xs text-muted-foreground">Account Creation Date</p>
                 <p className="font-medium">
-                  {new Date(member.overview.createdAt).toLocaleString()}
+                  {formatAdminDateTime(member.overview.createdAt)}
                 </p>
               </div>
               <div className="rounded-lg border p-3.5 space-y-1">
@@ -352,7 +353,7 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
                 <p className="text-xs text-muted-foreground">Last Active Date</p>
                 <p className="font-medium">
                   {member.overview.lastActiveAt
-                    ? new Date(member.overview.lastActiveAt).toLocaleString()
+                    ? formatAdminDateTime(member.overview.lastActiveAt)
                     : 'No activity recorded'}
                 </p>
               </div>
@@ -413,7 +414,7 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
                         <Badge variant="secondary">{g.status}</Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {g.joinedAt ? new Date(g.joinedAt).toLocaleDateString() : '—'}
+                        {formatAdminDate(g.joinedAt)}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -896,7 +897,7 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
                           </Badge>
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          {sess.lastSeenAt ? new Date(sess.lastSeenAt).toLocaleString() : '—'}
+                          {formatAdminDateTime(sess.lastSeenAt)}
                         </TableCell>
                         <TableCell className="text-right">
                           {canAssist && (
@@ -955,7 +956,7 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
                     <TableRow key={ev.id}>
                       <TableCell className="font-mono text-xs">{ev.eventType}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {new Date(ev.createdAt).toLocaleString()}
+                        {formatAdminDateTime(ev.createdAt)}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -1020,7 +1021,7 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
                         <Badge variant="secondary">{t.status}</Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {new Date(t.createdAt).toLocaleDateString()}
+                        {formatAdminDate(t.createdAt)}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -1064,7 +1065,7 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
                       <TableCell className="font-mono text-xs">{a.action}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">{a.reason || '—'}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {new Date(a.createdAt).toLocaleString()}
+                        {formatAdminDateTime(a.createdAt)}
                       </TableCell>
                     </TableRow>
                   ))}

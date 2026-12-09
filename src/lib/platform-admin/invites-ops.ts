@@ -332,14 +332,14 @@ export async function fetchInvitationDetail(
     inv.invited_by
       ? db
           .from('users')
-          .select('id, display_name, phone_number, is_anonymous')
+          .select('id, auth_id, display_name, phone_number')
           .eq('id', inv.invited_by)
           .maybeSingle()
       : Promise.resolve({ data: null }),
     inv.target_user_id
       ? db
           .from('users')
-          .select('id, display_name, phone_number, is_anonymous')
+          .select('id, auth_id, display_name, phone_number')
           .eq('id', inv.target_user_id)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -476,7 +476,7 @@ export async function fetchInvitationDetail(
     diagnosisHints.push(
       'This is a Reusable Group Invitation (community join link). Returning guests who lost access on a new device should use their Guest Recovery Credential instead of creating duplicate accounts via a group link.'
     );
-  } else if (recipientRes.data?.is_anonymous && !hasRecoveryCredential) {
+  } else if (recipientRes.data && !recipientRes.data.auth_id && !hasRecoveryCredential) {
     diagnosisHints.push(
       'Intended recipient is a Guest member without an active Guest Recovery Credential; after joining, recommend generating a recovery credential so device changes do not strand their groups.'
     );
@@ -541,7 +541,7 @@ export async function fetchInvitationDetail(
           id: inviterRow.id,
           displayName: inviterRow.display_name || 'Member',
           maskedPhone: maskPhoneNumber(inviterRow.phone_number),
-          accountType: inviterRow.is_anonymous ? 'Guest' : 'Registered',
+          accountType: inviterRow.auth_id ? 'Registered' : 'Guest',
         }
       : null,
     recipient: recipientRow
@@ -549,7 +549,7 @@ export async function fetchInvitationDetail(
           id: recipientRow.id,
           displayName: recipientRow.display_name || 'Member',
           maskedPhone: maskPhoneNumber(recipientRow.phone_number),
-          accountType: recipientRow.is_anonymous ? 'Guest' : 'Registered',
+          accountType: recipientRow.auth_id ? 'Registered' : 'Guest',
           isGroupMember,
           hasRecoveryCredential,
         }

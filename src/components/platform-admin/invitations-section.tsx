@@ -22,6 +22,7 @@ import {
 } from '@/app/platform-admin/actions';
 import type { PlatformControlCentreSnapshot } from '@/lib/platform-admin/data';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDate } from '@/lib/platform-admin/format';
 import { ConfirmReasonActionButton } from '@/components/platform-admin/trust-and-support-sections';
 import {
   AlertTriangle,
@@ -447,7 +448,7 @@ export function InvitationsSection({
                       )}
                       {inv.expiresAt && (
                         <p className="text-[10px] text-muted-foreground">
-                          Exp: {new Date(inv.expiresAt).toLocaleDateString()}
+                          Exp: {formatAdminDate(inv.expiresAt)}
                         </p>
                       )}
                     </div>

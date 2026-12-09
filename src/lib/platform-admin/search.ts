@@ -14,9 +14,13 @@ export interface PlatformSearchResultItem {
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export async function runPlatformGlobalSearch(rawQuery: string): Promise<PlatformSearchResultItem[]> {
+export async function runPlatformGlobalSearch(
+  rawQuery: string,
+  allowedCategories?: Array<PlatformSearchResultItem['category']>
+): Promise<PlatformSearchResultItem[]> {
   const query = rawQuery.trim();
   if (query.length < 2) return [];
+  const allowSet = allowedCategories ? new Set(allowedCategories) : null;
 
   const db = createPrivilegedServerClient();
   const isUuid = UUID_REGEX.test(query);
@@ -180,5 +184,6 @@ export async function runPlatformGlobalSearch(rawQuery: string): Promise<Platfor
     });
   }
 
-  return results.slice(0, 25);
+  const filtered = allowSet ? results.filter((r) => allowSet.has(r.category)) : results;
+  return filtered.slice(0, 25);
 }

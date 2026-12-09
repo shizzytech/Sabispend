@@ -31,7 +31,12 @@ import {
 } from 'lucide-react';
 import type { ControlCentreSection } from '@/lib/platform-admin/data';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import {
+  PLATFORM_ADMIN_ROLE_META,
+  canAccessSection,
+} from '@/lib/platform-admin/rbac';
 import type { PlatformSearchResultItem } from '@/lib/platform-admin/search';
+import { formatAdminDateTime } from '@/lib/platform-admin/format';
 import { logout } from '@/app/actions';
 
 interface NavGroup {
@@ -50,6 +55,9 @@ interface ControlCentreShellProps {
   adminName: string;
   adminRole: PlatformAdminRole;
   adminSource: 'env_allowlist' | 'database';
+  aal?: 'aal1' | 'aal2' | null;
+  mfaVerified?: boolean;
+  sessionExpiresAt?: string | null;
   alertBadgeCounts: Partial<Record<ControlCentreSection, number>>;
   children: React.ReactNode;
 }
@@ -60,6 +68,9 @@ export function ControlCentreShell({
   adminName,
   adminRole,
   adminSource,
+  aal = null,
+  mfaVerified = false,
+  sessionExpiresAt = null,
   alertBadgeCounts,
   children,
 }: ControlCentreShellProps) {
@@ -186,9 +197,16 @@ export function ControlCentreShell({
     router.push(href);
   };
 
+  const filteredNavGroups = navGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((item) => canAccessSection(adminRole, item.id)),
+    }))
+    .filter((g) => g.items.length > 0);
+
   const renderNav = () => (
     <div className="space-y-6 py-4">
-      {navGroups.map((group) => (
+      {filteredNavGroups.map((group) => (
         <div key={group.label} className="px-3">
           <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             {group.label}
@@ -258,13 +276,19 @@ export function ControlCentreShell({
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-white truncate">{adminName}</p>
               <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-300">
-                {adminRole}
+                {PLATFORM_ADMIN_ROLE_META[adminRole]?.shortLabel || adminRole}
               </Badge>
             </div>
             <p className="text-[11px] text-slate-400 truncate">{adminEmail}</p>
             <p className="text-[10px] text-slate-500">
-              Auth: {adminSource === 'env_allowlist' ? 'Env Bootstrap' : 'Admin Directory'}
+              Auth: {adminSource === 'env_allowlist' ? 'Env Bootstrap' : 'Admin Directory'} •{' '}
+              {mfaVerified ? 'MFA Verified (AAL2)' : `Session ${aal || 'AAL1'}`}
             </p>
+            {sessionExpiresAt && (
+              <p className="text-[10px] text-slate-500">
+                Expires: {formatAdminDateTime(sessionExpiresAt)}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <Button

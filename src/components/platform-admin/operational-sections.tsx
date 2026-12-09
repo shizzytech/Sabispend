@@ -25,21 +25,20 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import {
-  grantPlatformAdminAction,
-  togglePlatformAdminActiveAction,
-  updatePlatformSettingAction,
-} from '@/app/platform-admin/actions';
 import type {
   ControlCentreSection,
   PlatformControlCentreSnapshot,
 } from '@/lib/platform-admin/data';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDateTime } from '@/lib/platform-admin/format';
 import { FinancialOperationsSection } from '@/components/platform-admin/financial-operations-section';
 import {
   MigrationNotice,
   TrustAndSupportSections,
 } from '@/components/platform-admin/trust-and-support-sections';
+import { PlatformConfigSection } from '@/components/platform-admin/platform-config-section';
+import { SystemHealthSection } from '@/components/platform-admin/system-health-section';
+import { AdminAccessSection } from '@/components/platform-admin/admin-access-section';
 import {
   CheckCircle2,
   Loader2,
@@ -51,6 +50,7 @@ interface OperationalSectionsProps {
   section: Exclude<ControlCentreSection, 'overview'>;
   snapshot: PlatformControlCentreSnapshot;
   adminRole: PlatformAdminRole;
+  currentAdminEmail?: string;
   initialQuery?: string;
   initialFilter?: string;
 }
@@ -59,6 +59,7 @@ export function OperationalSections({
   section,
   snapshot,
   adminRole,
+  currentAdminEmail = '',
   initialQuery = '',
   initialFilter = 'all',
 }: OperationalSectionsProps) {
@@ -66,17 +67,6 @@ export function OperationalSections({
   const { toast } = useToast();
   const [localFilter, setLocalFilter] = React.useState(initialFilter);
   const [localQuery, setLocalQuery] = React.useState(initialQuery);
-
-  // Config form state
-  const [editingSettingKey, setEditingSettingKey] = React.useState<string | null>(null);
-  const [editingSettingJson, setEditingSettingJson] = React.useState('');
-  const [savingSetting, setSavingSetting] = React.useState(false);
-
-  // Admin Access grant state
-  const [newAdminEmail, setNewAdminEmail] = React.useState('');
-  const [newAdminName, setNewAdminName] = React.useState('');
-  const [newAdminRole, setNewAdminRole] = React.useState<'super_admin' | 'support' | 'finance_ops' | 'auditor'>('support');
-  const [grantingAdmin, setGrantingAdmin] = React.useState(false);
 
   React.useEffect(() => {
     setLocalQuery(initialQuery);
@@ -486,202 +476,11 @@ export function OperationalSections({
   }
 
   if (section === 'config') {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="font-headline text-2xl font-bold">Platform Configuration</h1>
-          <p className="text-sm text-muted-foreground">
-            Manage operational thresholds stored in <code>platform_settings</code> (Super Admin only).
-          </p>
-        </div>
-
-        {!snapshot.platformSettings.tableReady && <MigrationNotice tableName="platform_settings" />}
-
-        <Card>
-          <CardContent className="divide-y pt-4">
-            {snapshot.platformSettings.items.map((setting) => {
-              const isEditing = editingSettingKey === setting.key;
-              return (
-                <div key={setting.key} className="py-4 first:pt-0 last:pb-0 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-mono text-sm font-semibold">{setting.key}</p>
-                      <p className="text-xs text-muted-foreground">{setting.description}</p>
-                    </div>
-                    {adminRole === 'super_admin' && !isEditing && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setEditingSettingKey(setting.key);
-                          setEditingSettingJson(JSON.stringify(setting.value, null, 2));
-                        }}
-                      >
-                        Edit JSON
-                      </Button>
-                    )}
-                  </div>
-                  {isEditing ? (
-                    <div className="space-y-2 pt-2">
-                      <Textarea
-                        rows={3}
-                        className="font-mono text-xs"
-                        value={editingSettingJson}
-                        onChange={(e) => setEditingSettingJson(e.target.value)}
-                      />
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          disabled={savingSetting}
-                          onClick={async () => {
-                            setSavingSetting(true);
-                            const res = await updatePlatformSettingAction(
-                              setting.key,
-                              editingSettingJson,
-                              'Updated via Platform Configuration'
-                            );
-                            setSavingSetting(false);
-                            if (res?.error) {
-                              toast({ variant: 'destructive', title: 'Error', description: res.error });
-                            } else {
-                              toast({ title: `Updated ${setting.key}` });
-                              setEditingSettingKey(null);
-                              router.refresh();
-                            }
-                          }}
-                        >
-                          Save
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setEditingSettingKey(null)}
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <pre className="rounded bg-muted p-2.5 text-xs font-mono overflow-x-auto">
-                      {JSON.stringify(setting.value)}
-                    </pre>
-                  )}
-                </div>
-              );
-            })}
-            {snapshot.platformSettings.items.length === 0 && (
-              <p className="text-xs text-muted-foreground py-4">
-                No configuration rows found yet.
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <PlatformConfigSection snapshot={snapshot} adminRole={adminRole} />;
   }
 
   if (section === 'health') {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="font-headline text-2xl font-bold">System Health &amp; Schema Readiness</h1>
-          <p className="text-sm text-muted-foreground">
-            Live backend connectivity, cryptographic key status, and database table readiness.
-          </p>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Supabase Database</CardTitle>
-            </CardHeader>
-            <CardContent className="flex items-center justify-between">
-              <span className="text-lg font-bold">
-                {snapshot.health.dbConnected ? 'Connected' : 'Error'}
-              </span>
-              <Badge variant={snapshot.health.dbConnected ? 'default' : 'destructive'}>
-                {snapshot.health.dbLatencyMs} ms
-              </Badge>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Service Role Backend</CardTitle>
-            </CardHeader>
-            <CardContent className="flex items-center justify-between">
-              <span className="text-sm font-medium">SUPABASE_SERVICE_ROLE_KEY</span>
-              {snapshot.health.serviceRoleConfigured ? (
-                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              ) : (
-                <XCircle className="h-5 w-5 text-destructive" />
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Payout Encryption</CardTitle>
-            </CardHeader>
-            <CardContent className="flex items-center justify-between">
-              <span className="text-sm font-medium">PAYOUT_ENCRYPTION_KEY</span>
-              {snapshot.health.payoutEncryptionConfigured ? (
-                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              ) : (
-                <XCircle className="h-5 w-5 text-destructive" />
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Admin Allowlist Env</CardTitle>
-            </CardHeader>
-            <CardContent className="flex items-center justify-between">
-              <span className="text-sm font-medium">PLATFORM_ADMIN_*</span>
-              {snapshot.health.envBootstrapConfigured ? (
-                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              ) : (
-                <Badge variant="secondary">DB Only</Badge>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Control Centre Schema Checklist</CardTitle>
-            <CardDescription>
-              SQL script: <code>supabase/migrations/20261208_platform_control_centre.sql</code>
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Table</TableHead>
-                  <TableHead>Purpose</TableHead>
-                  <TableHead className="text-right">Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {snapshot.tableReadiness.map((t) => (
-                  <TableRow key={t.table}>
-                    <TableCell className="font-mono text-xs">{t.table}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{t.requiredFor}</TableCell>
-                    <TableCell className="text-right">
-                      <Badge variant={t.ready ? 'default' : 'secondary'}>
-                        {t.ready ? 'Ready' : 'Migration Pending'}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <SystemHealthSection snapshot={snapshot} adminRole={adminRole} />;
   }
 
   if (section === 'audit') {
@@ -730,7 +529,7 @@ export function OperationalSections({
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">{log.reason || '—'}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {new Date(log.created_at).toLocaleString()}
+                      {formatAdminDateTime(log.created_at)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -767,7 +566,7 @@ export function OperationalSections({
                     <TableCell className="text-sm font-medium">{s.memberName}</TableCell>
                     <TableCell className="font-mono text-xs">{s.event_type}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {new Date(s.created_at).toLocaleString()}
+                      {formatAdminDateTime(s.created_at)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -779,173 +578,11 @@ export function OperationalSections({
     );
   }
 
-  // Admin Access section
-  const handleGrantAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setGrantingAdmin(true);
-    const res = await grantPlatformAdminAction({
-      email: newAdminEmail,
-      role: newAdminRole,
-      displayName: newAdminName,
-    });
-    setGrantingAdmin(false);
-    if (res?.error) {
-      toast({ variant: 'destructive', title: 'Could not grant access', description: res.error });
-      return;
-    }
-    toast({ title: `Granted ${newAdminRole} to ${newAdminEmail}` });
-    setNewAdminEmail('');
-    setNewAdminName('');
-    router.refresh();
-  };
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-headline text-2xl font-bold">Platform Admin Access</h1>
-        <p className="text-sm text-muted-foreground">
-          Strictly separated from group ownership. Group admins and creators never receive platform administration privileges automatically.
-        </p>
-      </div>
-
-      {!snapshot.adminAccess.tableReady && <MigrationNotice tableName="platform_admins" />}
-
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-primary" />
-              Authorize Platform Admin
-            </CardTitle>
-            <CardDescription>
-              Requires <code>super_admin</code> role. Target user must sign in via Supabase Auth.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleGrantAdmin} className="space-y-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="admin-email">Supabase Auth Email</Label>
-                <Input
-                  id="admin-email"
-                  type="email"
-                  value={newAdminEmail}
-                  onChange={(e) => setNewAdminEmail(e.target.value)}
-                  placeholder="ops@sabispend.com"
-                  required
-                  disabled={adminRole !== 'super_admin'}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="admin-name">Display Name (Optional)</Label>
-                <Input
-                  id="admin-name"
-                  value={newAdminName}
-                  onChange={(e) => setNewAdminName(e.target.value)}
-                  placeholder="Support Lead"
-                  disabled={adminRole !== 'super_admin'}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Role Tier</Label>
-                <Select
-                  value={newAdminRole}
-                  onValueChange={(v) => setNewAdminRole(v as typeof newAdminRole)}
-                  disabled={adminRole !== 'super_admin'}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="super_admin">super_admin</SelectItem>
-                    <SelectItem value="support">support</SelectItem>
-                    <SelectItem value="finance_ops">finance_ops</SelectItem>
-                    <SelectItem value="auditor">auditor</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={grantingAdmin || adminRole !== 'super_admin'}
-              >
-                {grantingAdmin && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Grant Platform Access
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="text-base">Authorized Administrators</CardTitle>
-            <CardDescription>
-              Environment bootstrap entries configured: {snapshot.adminAccess.envEmailsCount} email(s),{' '}
-              {snapshot.adminAccess.envAuthIdsCount} auth ID(s).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Admin</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {snapshot.adminAccess.dbAdmins.map((adm) => (
-                  <TableRow key={adm.id}>
-                    <TableCell>
-                      <p className="text-sm font-medium">{adm.display_name || adm.email}</p>
-                      <p className="text-xs text-muted-foreground">{adm.email}</p>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{adm.role}</Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={adm.is_active ? 'default' : 'secondary'}>
-                        {adm.is_active ? 'Active' : 'Suspended'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {adminRole === 'super_admin' && (
-                        <Button
-                          size="sm"
-                          variant={adm.is_active ? 'destructive' : 'outline'}
-                          onClick={async () => {
-                            const res = await togglePlatformAdminActiveAction(
-                              adm.id,
-                              !adm.is_active
-                            );
-                            if (res?.error) {
-                              toast({ variant: 'destructive', title: 'Error', description: res.error });
-                            } else {
-                              toast({
-                                title: adm.is_active ? 'Admin suspended' : 'Admin reactivated',
-                              });
-                              router.refresh();
-                            }
-                          }}
-                        >
-                          {adm.is_active ? 'Suspend' : 'Reactivate'}
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {snapshot.adminAccess.dbAdmins.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-center py-6 text-xs text-muted-foreground">
-                      No database platform_admins entries yet (using env bootstrap allowlist).
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+    <AdminAccessSection
+      snapshot={snapshot}
+      adminRole={adminRole}
+      currentAdminEmail={currentAdminEmail}
+    />
   );
 }

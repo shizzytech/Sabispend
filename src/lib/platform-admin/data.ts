@@ -17,6 +17,18 @@ import {
   type InvitationDashboardItem,
   type InvitationDashboardStats,
 } from '@/lib/platform-admin/invites-ops';
+import {
+  getPlatformConfig,
+  type PlatformConfigSnapshot,
+} from '@/lib/platform-config/service';
+import {
+  fetchNotificationsDashboardData,
+  type NotificationsDashboardData,
+} from '@/lib/platform-admin/notifications-ops';
+import {
+  fetchSystemHealthDiagnostics,
+  type SystemHealthDiagnosticsData,
+} from '@/lib/platform-admin/system-health-ops';
 
 export type ControlCentreSection =
   | 'overview'
@@ -297,6 +309,9 @@ export interface PlatformControlCentreSnapshot {
       updated_at: string;
     }>;
   };
+  platformConfig: PlatformConfigSnapshot;
+  notificationsOps: NotificationsDashboardData;
+  systemHealthOps: SystemHealthDiagnosticsData;
   auditLogs: {
     adminAuditReady: boolean;
     adminLogs: Array<{
@@ -323,11 +338,17 @@ export interface PlatformControlCentreSnapshot {
     envAuthIdsCount: number;
     dbAdmins: Array<{
       id: string;
+      auth_user_id: string | null;
       email: string;
       display_name: string | null;
       role: PlatformAdminRole;
       is_active: boolean;
       granted_by: string | null;
+      require_mfa: boolean;
+      max_session_hours: number;
+      session_revoked_after: string | null;
+      last_active_at: string | null;
+      last_aal: string | null;
       created_at: string;
     }>;
   };
@@ -385,6 +406,9 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
     financialMonitors,
     disputesOps,
     invitesOps,
+    platformConfig,
+    notificationsOps,
+    systemHealthOps,
   ] = await Promise.all([
     db
       .from('users')
@@ -417,7 +441,7 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
     db.from('support_tickets').select('*').order('created_at', { ascending: false }).limit(200),
     db.from('platform_settings').select('key, value, description, updated_by, updated_at').order('key', { ascending: true }),
     db.from('platform_admin_audit_logs').select('id, admin_email, admin_role, action, target_type, target_id, reason, created_at').order('created_at', { ascending: false }).limit(100),
-    db.from('platform_admins').select('id, email, display_name, role, is_active, granted_by, created_at').order('created_at', { ascending: false }),
+    db.from('platform_admins').select('*').order('created_at', { ascending: false }),
     db.from('user_moderation_states').select('user_id, account_status, duplicate_flagged'),
     db.from('group_moderation_states').select('group_id, group_status, suspicious_activity_flagged'),
     db.from('support_ticket_messages').select('id').limit(1),
@@ -425,6 +449,9 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
     fetchFinancialOperationsMonitors(),
     fetchDisputesDashboardData(),
     fetchInvitationDashboardData(),
+    getPlatformConfig(),
+    fetchNotificationsDashboardData(),
+    fetchSystemHealthDiagnostics(),
   ]);
 
   const dbLatencyMs = Date.now() - startedAt;
@@ -734,6 +761,26 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
       table: 'dispute_timeline_entries',
       ready: disputesOps.timelineTableReady,
       requiredFor: 'Dispute investigation & documented resolution log',
+    },
+    {
+      table: 'broadcast_announcements',
+      ready: notificationsOps.broadcastsTableReady,
+      requiredFor: 'Safeguarded platform broadcast announcements',
+    },
+    {
+      table: 'notification_deliveries',
+      ready: notificationsOps.deliveriesTableReady,
+      requiredFor: 'Notification delivery tracking & retries',
+    },
+    {
+      table: 'system_error_events',
+      ready: systemHealthOps.errorEventsTableReady,
+      requiredFor: 'Structured application error reference & investigation log',
+    },
+    {
+      table: 'background_job_runs',
+      ready: systemHealthOps.backgroundJobsTableReady,
+      requiredFor: 'Scheduled task monitoring & execution history',
     },
   ];
 
@@ -1122,6 +1169,9 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
       tableReady: settingsTableReady,
       items: platformSettingsRaw,
     },
+    platformConfig,
+    notificationsOps,
+    systemHealthOps,
     auditLogs: {
       adminAuditReady,
       adminLogs: adminAuditRaw,
@@ -1137,7 +1187,25 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
       tableReady: platformAdminsReady,
       envEmailsCount,
       envAuthIdsCount,
-      dbAdmins: platformAdminsRaw as PlatformControlCentreSnapshot['adminAccess']['dbAdmins'],
+      dbAdmins: platformAdminsRaw.map((row) => ({
+        id: row.id as string,
+        auth_user_id: (row.auth_user_id as string | null) ?? null,
+        email: row.email as string,
+        display_name: (row.display_name as string | null) ?? null,
+        role: row.role as PlatformAdminRole,
+        is_active: Boolean(row.is_active),
+        granted_by: (row.granted_by as string | null) ?? null,
+        require_mfa: Boolean((row as { require_mfa?: boolean | null }).require_mfa),
+        max_session_hours: Number(
+          (row as { max_session_hours?: number | null }).max_session_hours || 12
+        ),
+        session_revoked_after:
+          ((row as { session_revoked_after?: string | null }).session_revoked_after) ?? null,
+        last_active_at:
+          ((row as { last_active_at?: string | null }).last_active_at) ?? null,
+        last_aal: ((row as { last_aal?: string | null }).last_aal) ?? null,
+        created_at: row.created_at as string,
+      })),
     },
     health: {
       dbConnected: !usersRes.error,

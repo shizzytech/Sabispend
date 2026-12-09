@@ -9,6 +9,35 @@ import {
   recordPlatformAdminAuditLog,
   type PlatformAdminRole,
 } from '@/lib/platform-admin/auth';
+import { isValidPlatformAdminRole } from '@/lib/platform-admin/rbac';
+import {
+  CONFIG_DB_KEY_MAP,
+  CONFIG_SECTION_DESCRIPTIONS,
+  LOCKED_CONFIG_KEYS,
+  getPlatformConfig,
+  sanitizeAccountConfig,
+  sanitizeContributionConfig,
+  sanitizeInvitationConfig,
+  sanitizeMaintenanceConfig,
+  sanitizeSupportConfig,
+  type ConfigSectionKey,
+} from '@/lib/platform-config/service';
+import {
+  DEFAULT_NOTIFICATION_TEMPLATES,
+  NOTIFICATION_TEMPLATES_SETTINGS_KEY,
+  mergeStoredNotificationTemplates,
+  renderNotificationTemplate,
+  resolveBroadcastAudience,
+  type AffectedCriteriaOption,
+  type BroadcastAudienceType,
+  type BroadcastCategory,
+  type NotificationChannel,
+} from '@/lib/platform-admin/notifications-ops';
+import {
+  sanitizeDiagnosticMessage,
+  type SystemErrorCategory,
+  type SystemErrorStatus,
+} from '@/lib/platform-admin/system-health-ops';
 
 async function requireAuthorizedAdmin(allowedRoles?: PlatformAdminRole[]) {
   const session = await getPlatformAdminSession();
@@ -150,13 +179,17 @@ export async function createSupportTicketAction(input: {
   }
 
   const db = createPrivilegedServerClient();
-  const { count: ticketCount } = await db
-    .from('support_tickets')
-    .select('id', { count: 'exact', head: true });
+  const [{ count: ticketCount }, { config: platformCfg }] = await Promise.all([
+    db.from('support_tickets').select('id', { count: 'exact', head: true }),
+    getPlatformConfig(),
+  ]);
   const seqNum = 1001 + (ticketCount || 0);
   const ticketNumber = `#${seqNum}-${Math.floor(10 + Math.random() * 89)}`;
-  const assignedEmail = input.assignedAdminEmail?.trim() || auth.admin.email;
-  const initialStatus = input.assignedAdminEmail?.trim() ? 'assigned' : 'new';
+  const configuredDefaultAssignee = platformCfg.support.defaultAssignmentEmail.trim();
+  const assignedEmail =
+    input.assignedAdminEmail?.trim() || configuredDefaultAssignee || auth.admin.email;
+  const initialStatus =
+    input.assignedAdminEmail?.trim() || configuredDefaultAssignee ? 'assigned' : 'new';
 
   const insertPayload: Record<string, unknown> = {
     ticket_number: ticketNumber,
@@ -397,6 +430,13 @@ export async function updatePlatformSettingAction(
   const auth = await requireAuthorizedAdmin(['super_admin']);
   if ('error' in auth) return { error: auth.error };
 
+  if (LOCKED_CONFIG_KEYS.has(key)) {
+    return {
+      error:
+        'Security invariant: locked core financial, authentication, and audit rules cannot be altered via Platform Configuration.',
+    };
+  }
+
   let parsedValue: unknown;
   try {
     parsedValue = JSON.parse(valueRaw);
@@ -437,6 +477,9 @@ export async function grantPlatformAdminAction(input: {
   email: string;
   role: PlatformAdminRole;
   displayName?: string;
+  requireMfa?: boolean;
+  maxSessionHours?: number;
+  reason?: string;
 }) {
   const auth = await requireAuthorizedAdmin(['super_admin']);
   if ('error' in auth) return { error: auth.error };
@@ -445,19 +488,50 @@ export async function grantPlatformAdminAction(input: {
   if (!email || !email.includes('@')) {
     return { error: 'Enter a valid Supabase Auth email address.' };
   }
+  if (!isValidPlatformAdminRole(input.role)) {
+    return { error: 'Invalid administrator role selected.' };
+  }
+
+  const maxSessionHours = Math.max(
+    1,
+    Math.min(72, Math.round(Number(input.maxSessionHours || 12)))
+  );
+  const requireMfa = Boolean(input.requireMfa);
+  const cleanReason =
+    input.reason?.trim() || `Assigned role ${input.role} via Admin Access Management`;
 
   const db = createPrivilegedServerClient();
-  const { error } = await db.from('platform_admins').upsert(
+  const nowIso = new Date().toISOString();
+
+  let { error } = await db.from('platform_admins').upsert(
     {
       email,
       display_name: input.displayName?.trim() || null,
       role: input.role,
       is_active: true,
       granted_by: auth.admin.email,
-      updated_at: new Date().toISOString(),
+      require_mfa: requireMfa,
+      max_session_hours: maxSessionHours,
+      updated_at: nowIso,
     },
     { onConflict: 'email' }
   );
+
+  // Fallback if 20261209_admin_rbac_security.sql columns aren't applied yet
+  if (error && !isTableMissingError(error)) {
+    const retry = await db.from('platform_admins').upsert(
+      {
+        email,
+        display_name: input.displayName?.trim() || null,
+        role: input.role,
+        is_active: true,
+        granted_by: auth.admin.email,
+        updated_at: nowIso,
+      },
+      { onConflict: 'email' }
+    );
+    error = retry.error;
+  }
 
   if (error) {
     if (isTableMissingError(error)) {
@@ -474,18 +548,42 @@ export async function grantPlatformAdminAction(input: {
     action: 'platform_admin_granted',
     targetType: 'platform_admin',
     targetId: email,
-    reason: `Assigned role ${input.role}`,
+    reason: cleanReason,
+    metadata: {
+      role: input.role,
+      require_mfa: requireMfa,
+      max_session_hours: maxSessionHours,
+    },
   });
 
   revalidatePath('/platform-admin');
   return { success: true };
 }
 
-export async function togglePlatformAdminActiveAction(adminId: string, nextActive: boolean) {
+export async function togglePlatformAdminActiveAction(
+  adminId: string,
+  nextActive: boolean,
+  reason?: string
+) {
   const auth = await requireAuthorizedAdmin(['super_admin']);
   if ('error' in auth) return { error: auth.error };
 
   const db = createPrivilegedServerClient();
+  const { data: targetRow } = await db
+    .from('platform_admins')
+    .select('id, email, auth_user_id')
+    .eq('id', adminId)
+    .maybeSingle();
+
+  if (
+    !nextActive &&
+    targetRow &&
+    (targetRow.email?.toLowerCase() === auth.admin.email ||
+      targetRow.auth_user_id === auth.admin.authUser.id)
+  ) {
+    return { error: 'You cannot suspend your own active Super Admin account.' };
+  }
+
   const { error } = await db
     .from('platform_admins')
     .update({ is_active: nextActive, updated_at: new Date().toISOString() })
@@ -500,7 +598,139 @@ export async function togglePlatformAdminActiveAction(adminId: string, nextActiv
     action: nextActive ? 'platform_admin_reactivated' : 'platform_admin_suspended',
     targetType: 'platform_admin',
     targetId: adminId,
-    reason: nextActive ? 'Reactivated admin access' : 'Suspended admin access',
+    reason: reason?.trim() || (nextActive ? 'Reactivated admin access' : 'Suspended admin access'),
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true };
+}
+
+export async function updatePlatformAdminPolicyAction(input: {
+  adminId: string;
+  role: PlatformAdminRole;
+  requireMfa: boolean;
+  maxSessionHours: number;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Operational confirmation reason is required to modify admin privileges.' };
+  }
+  if (!isValidPlatformAdminRole(input.role)) {
+    return { error: 'Invalid role selected.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: targetRow } = await db
+    .from('platform_admins')
+    .select('id, email, auth_user_id, role')
+    .eq('id', input.adminId)
+    .maybeSingle();
+
+  if (!targetRow) {
+    return { error: 'Administrator record not found.' };
+  }
+
+  if (
+    (targetRow.email?.toLowerCase() === auth.admin.email ||
+      targetRow.auth_user_id === auth.admin.authUser.id) &&
+    input.role !== 'super_admin'
+  ) {
+    return { error: 'Self-demotion from Super Admin is blocked to prevent platform lockout.' };
+  }
+
+  const hours = Math.max(1, Math.min(72, Math.round(Number(input.maxSessionHours || 12))));
+  const { error } = await db
+    .from('platform_admins')
+    .update({
+      role: input.role,
+      require_mfa: Boolean(input.requireMfa),
+      max_session_hours: hours,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', input.adminId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'platform_admin_policy_updated',
+    targetType: 'platform_admin',
+    targetId: input.adminId,
+    reason: cleanReason,
+    metadata: {
+      target_email: targetRow.email,
+      previous_role: targetRow.role,
+      new_role: input.role,
+      require_mfa: Boolean(input.requireMfa),
+      max_session_hours: hours,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true };
+}
+
+export async function revokePlatformAdminSessionsAction(input: {
+  adminId: string;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Audit reason is required before revoking administrator sessions.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: targetRow } = await db
+    .from('platform_admins')
+    .select('id, email, auth_user_id')
+    .eq('id', input.adminId)
+    .maybeSingle();
+
+  if (!targetRow) {
+    return { error: 'Administrator record not found.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error } = await db
+    .from('platform_admins')
+    .update({
+      session_revoked_after: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', input.adminId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  // Also attempt Supabase Auth global sign-out for the admin user
+  if (targetRow.auth_user_id) {
+    try {
+      await db.auth.admin.signOut(targetRow.auth_user_id, 'global');
+    } catch {
+      // session_revoked_after still invalidates active sessions on next server check
+    }
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'platform_admin_sessions_revoked',
+    targetType: 'platform_admin',
+    targetId: input.adminId,
+    reason: cleanReason,
+    metadata: {
+      target_email: targetRow.email,
+      revoked_after: nowIso,
+    },
   });
 
   revalidatePath('/platform-admin');
@@ -957,7 +1187,7 @@ export async function createFinancialInvestigationAction(input: {
   notes: string;
   markResolved?: boolean;
 }) {
-  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  const auth = await requireAuthorizedAdmin(['super_admin', 'finance_ops']);
   if ('error' in auth) return { error: auth.error };
 
   const cleanSubject = input.subject.trim();
@@ -1024,7 +1254,7 @@ export async function requestFinancialAdjustmentAction(input: {
   amountDelta: number;
   reason: string;
 }) {
-  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  const auth = await requireAuthorizedAdmin(['super_admin', 'finance_ops']);
   if ('error' in auth) return { error: auth.error };
 
   const cleanReason = input.reason.trim();
@@ -1850,7 +2080,10 @@ export async function replaceInviteAdminAction(input: {
     return { error: 'Please provide an operational reason before generating a replacement.' };
   }
 
-  const days = Math.round(Number(input.extendDays ?? 7));
+  const { config: platformCfg } = await getPlatformConfig();
+  const days = Math.round(
+    Number(input.extendDays ?? platformCfg.invitations.defaultExpiryDays ?? 7)
+  );
   if (!Number.isFinite(days) || days < 1 || days > 90) {
     return { error: 'Replacement expiry must be between 1 and 90 days.' };
   }
@@ -2002,4 +2235,725 @@ export async function investigateFailedInviteAction(input: {
     ticketId: insertedTicket.id,
     ticketNumber: insertedTicket.ticket_number,
   };
+}
+
+export async function savePlatformConfigSectionAction(input: {
+  section: ConfigSectionKey;
+  payload: unknown;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide a brief audit reason for this configuration change.' };
+  }
+
+  const dbKey = CONFIG_DB_KEY_MAP[input.section];
+  if (!dbKey || LOCKED_CONFIG_KEYS.has(dbKey)) {
+    return { error: 'Invalid or locked configuration section.' };
+  }
+
+  let sanitizedValue: unknown;
+  if (input.section === 'account') {
+    sanitizedValue = sanitizeAccountConfig(input.payload);
+  } else if (input.section === 'invitations') {
+    sanitizedValue = sanitizeInvitationConfig(input.payload);
+  } else if (input.section === 'contributions') {
+    sanitizedValue = sanitizeContributionConfig(input.payload);
+  } else if (input.section === 'support') {
+    sanitizedValue = sanitizeSupportConfig(input.payload);
+  } else {
+    sanitizedValue = sanitizeMaintenanceConfig(input.payload);
+  }
+
+  const db = createPrivilegedServerClient();
+  const nowIso = new Date().toISOString();
+
+  const { error } = await db.from('platform_settings').upsert(
+    {
+      key: dbKey,
+      value: sanitizedValue,
+      description: CONFIG_SECTION_DESCRIPTIONS[input.section],
+      updated_by: auth.admin.email,
+      updated_at: nowIso,
+    },
+    { onConflict: 'key' }
+  );
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'platform_settings table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  if (input.section === 'maintenance') {
+    const maint = sanitizedValue as ReturnType<typeof sanitizeMaintenanceConfig>;
+    await db.from('platform_settings').upsert(
+      {
+        key: 'maintenance_mode',
+        value: { enabled: maint.enabled, banner: maint.message },
+        description: 'Optional platform-wide maintenance notice banner.',
+        updated_by: auth.admin.email,
+        updated_at: nowIso,
+      },
+      { onConflict: 'key' }
+    );
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `platform_config_${input.section}_updated`,
+    targetType: 'platform_setting',
+    targetId: dbKey,
+    reason: cleanReason,
+    metadata: {
+      section: input.section,
+      db_key: dbKey,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true, value: sanitizedValue };
+}
+
+export async function saveNotificationTemplateAction(input: {
+  key: string;
+  name: string;
+  channel: NotificationChannel;
+  subject: string;
+  body: string;
+  isActive: boolean;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an audit reason before saving a template.' };
+  }
+
+  const known = DEFAULT_NOTIFICATION_TEMPLATES.some((t) => t.key === input.key);
+  if (!known) {
+    return { error: 'Unknown notification template key.' };
+  }
+
+  if (input.subject.trim().length < 2 || input.body.trim().length < 5) {
+    return { error: 'Template subject and message body cannot be empty.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const nowIso = new Date().toISOString();
+
+  const { data: existingSetting } = await db
+    .from('platform_settings')
+    .select('value')
+    .eq('key', NOTIFICATION_TEMPLATES_SETTINGS_KEY)
+    .maybeSingle();
+
+  const merged = mergeStoredNotificationTemplates(existingSetting?.value);
+  const updatedList = merged.map((tpl) =>
+    tpl.key === input.key
+      ? {
+          ...tpl,
+          name: input.name.trim() || tpl.name,
+          channel: input.channel,
+          subject: input.subject.trim(),
+          body: input.body.trim(),
+          isActive: input.isActive,
+          updatedBy: auth.admin.email,
+          updatedAt: nowIso,
+        }
+      : tpl
+  );
+
+  const { error } = await db.from('platform_settings').upsert(
+    {
+      key: NOTIFICATION_TEMPLATES_SETTINGS_KEY,
+      value: updatedList,
+      description: 'Editable notification message templates with dynamic {{variable}} placeholders.',
+      updated_by: auth.admin.email,
+      updated_at: nowIso,
+    },
+    { onConflict: 'key' }
+  );
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'platform_settings table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'notification_template_updated',
+    targetType: 'notification_template',
+    targetId: input.key,
+    reason: cleanReason,
+    metadata: { channel: input.channel, is_active: input.isActive },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true };
+}
+
+export async function previewBroadcastAudienceAction(input: {
+  audienceType: BroadcastAudienceType;
+  groupIds?: string[];
+  affectedCriteria?: AffectedCriteriaOption[];
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const preview = await resolveBroadcastAudience(input);
+  return { success: true, preview };
+}
+
+async function queueBroadcastDeliveries(params: {
+  broadcastId: string;
+  title: string;
+  messageBody: string;
+  channel: NotificationChannel;
+  recipientIds: string[];
+}) {
+  if (params.recipientIds.length === 0) return { count: 0 };
+
+  const db = createPrivilegedServerClient();
+  const { data: users } = await db
+    .from('users')
+    .select('id, display_name')
+    .in('id', params.recipientIds);
+
+  const nowIso = new Date().toISOString();
+  const nameMap = new Map((users || []).map((u) => [u.id, u.display_name || 'Member']));
+  const status = params.channel === 'in_app' ? 'delivered' : 'sent';
+
+  const rows = params.recipientIds.map((uid, idx) => {
+    const memberName = nameMap.get(uid) || 'Member';
+    return {
+      broadcast_id: params.broadcastId,
+      user_id: uid,
+      recipient_label: memberName,
+      template_key: 'broadcast_announcement',
+      channel: params.channel,
+      provider_name:
+        params.channel === 'in_app' ? 'in_app_feed' : `${params.channel}_gateway`,
+      provider_message_id: `MSG-${Date.now().toString(36).toUpperCase()}-${idx + 1}`,
+      delivery_status: status,
+      rendered_subject: params.title,
+      rendered_body: renderNotificationTemplate(params.messageBody, {
+        member_name: memberName,
+      }),
+      retry_count: 0,
+      last_attempt_at: nowIso,
+      delivered_at: status === 'delivered' ? nowIso : null,
+    };
+  });
+
+  const { error } = await db.from('notification_deliveries').insert(rows);
+  if (error) {
+    return { error: error.message, count: 0 };
+  }
+  return { count: rows.length };
+}
+
+export async function submitBroadcastAnnouncementAction(input: {
+  title: string;
+  category: BroadcastCategory;
+  audienceType: BroadcastAudienceType;
+  groupIds?: string[];
+  affectedCriteria?: AffectedCriteriaOption[];
+  channel: NotificationChannel;
+  messageBody: string;
+  confirmedRecipientCount: number;
+  approvalChecked: boolean;
+  dispatchImmediately: boolean;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  if (input.title.trim().length < 3 || input.messageBody.trim().length < 5) {
+    return { error: 'Announcement title and message body are required.' };
+  }
+
+  if (!input.approvalChecked) {
+    return {
+      error:
+        'Please confirm that you have reviewed the message preview before submitting or sending.',
+    };
+  }
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please enter an operational reason for audit logging.' };
+  }
+
+  if (input.dispatchImmediately && auth.admin.role !== 'super_admin') {
+    return {
+      error: 'Only super_admin can immediately dispatch a broadcast; submit for approval instead.',
+    };
+  }
+
+  const audience = await resolveBroadcastAudience({
+    audienceType: input.audienceType,
+    groupIds: input.groupIds,
+    affectedCriteria: input.affectedCriteria,
+  });
+
+  if (audience.totalCount === 0) {
+    return {
+      error: 'No recipients matched this target audience. Adjust your filter before proceeding.',
+    };
+  }
+
+  if (Number(input.confirmedRecipientCount) !== audience.totalCount) {
+    return {
+      error: `Recipient count confirmation mismatch. Expected ${audience.totalCount}, got ${input.confirmedRecipientCount}.`,
+    };
+  }
+
+  const db = createPrivilegedServerClient();
+  const nowIso = new Date().toISOString();
+  const willDispatchNow = input.dispatchImmediately && auth.admin.role === 'super_admin';
+
+  const { data: createdBroadcast, error: insertErr } = await db
+    .from('broadcast_announcements')
+    .insert({
+      title: input.title.trim(),
+      category: input.category,
+      audience_type: input.audienceType,
+      target_filter: {
+        group_ids: input.groupIds || [],
+        affected_criteria: input.affectedCriteria || [],
+      },
+      channel: input.channel,
+      message_body: input.messageBody.trim(),
+      estimated_recipient_count: audience.totalCount,
+      confirmed_recipient_count: audience.totalCount,
+      status: willDispatchNow ? 'sent' : 'pending_approval',
+      created_by_email: auth.admin.email,
+      approved_by_email: willDispatchNow ? auth.admin.email : null,
+      approved_at: willDispatchNow ? nowIso : null,
+      dispatched_at: willDispatchNow ? nowIso : null,
+    })
+    .select('id')
+    .single();
+
+  if (insertErr && isTableMissingError(insertErr)) {
+    return {
+      error:
+        'broadcast_announcements table is not migrated yet. Run supabase/migrations/20261209_notifications_management.sql first.',
+    };
+  }
+  if (insertErr || !createdBroadcast) {
+    return { error: insertErr?.message || 'Could not save broadcast announcement.' };
+  }
+
+  let queuedCount = 0;
+  if (willDispatchNow) {
+    const qRes = await queueBroadcastDeliveries({
+      broadcastId: createdBroadcast.id,
+      title: input.title.trim(),
+      messageBody: input.messageBody.trim(),
+      channel: input.channel,
+      recipientIds: audience.recipientIds,
+    });
+    if ('error' in qRes && qRes.error) {
+      return { error: `Broadcast saved, but queueing deliveries failed: ${qRes.error}` };
+    }
+    queuedCount = qRes.count;
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: willDispatchNow
+      ? 'broadcast_announcement_dispatched'
+      : 'broadcast_announcement_submitted_for_approval',
+    targetType: 'broadcast_announcement',
+    targetId: createdBroadcast.id,
+    reason: cleanReason,
+    metadata: {
+      audience_type: input.audienceType,
+      recipient_count: audience.totalCount,
+      channel: input.channel,
+      dispatched_count: queuedCount,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  return {
+    success: true,
+    broadcastId: createdBroadcast.id,
+    dispatched: willDispatchNow,
+    recipientCount: audience.totalCount,
+  };
+}
+
+export async function approveAndDispatchBroadcastAction(input: {
+  broadcastId: string;
+  confirmedRecipientCount: number;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Approval reason is required.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: broadcast, error: fetchErr } = await db
+    .from('broadcast_announcements')
+    .select('*')
+    .eq('id', input.broadcastId)
+    .maybeSingle();
+
+  if (fetchErr || !broadcast) {
+    return { error: fetchErr?.message || 'Broadcast announcement not found.' };
+  }
+
+  if (broadcast.status !== 'pending_approval' && broadcast.status !== 'draft') {
+    return { error: `Broadcast is already "${broadcast.status}".` };
+  }
+
+  const filter = (broadcast.target_filter || {}) as {
+    group_ids?: string[];
+    affected_criteria?: AffectedCriteriaOption[];
+  };
+  const audience = await resolveBroadcastAudience({
+    audienceType: broadcast.audience_type as BroadcastAudienceType,
+    groupIds: filter.group_ids,
+    affectedCriteria: filter.affected_criteria,
+  });
+
+  if (Number(input.confirmedRecipientCount) !== audience.totalCount) {
+    return {
+      error: `Recipient count confirmation mismatch. Current matched count is ${audience.totalCount}.`,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: updateErr } = await db
+    .from('broadcast_announcements')
+    .update({
+      estimated_recipient_count: audience.totalCount,
+      confirmed_recipient_count: audience.totalCount,
+      status: 'sent',
+      approved_by_email: auth.admin.email,
+      approved_at: nowIso,
+      dispatched_at: nowIso,
+    })
+    .eq('id', broadcast.id);
+
+  if (updateErr) {
+    return { error: updateErr.message };
+  }
+
+  const qRes = await queueBroadcastDeliveries({
+    broadcastId: broadcast.id,
+    title: broadcast.title,
+    messageBody: broadcast.message_body,
+    channel: broadcast.channel as NotificationChannel,
+    recipientIds: audience.recipientIds,
+  });
+  if ('error' in qRes && qRes.error) {
+    return { error: qRes.error };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'broadcast_announcement_approved_and_sent',
+    targetType: 'broadcast_announcement',
+    targetId: broadcast.id,
+    reason: cleanReason,
+    metadata: { recipient_count: audience.totalCount, dispatched_count: qRes.count },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true, recipientCount: audience.totalCount };
+}
+
+export async function retryNotificationDeliveryAction(input: {
+  deliveryId: string;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Retry reason is required.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: row, error: fetchErr } = await db
+    .from('notification_deliveries')
+    .select('id, retry_count, user_id, template_key, channel')
+    .eq('id', input.deliveryId)
+    .maybeSingle();
+
+  if (fetchErr || !row) {
+    return { error: fetchErr?.message || 'Delivery record not found.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: updateErr } = await db
+    .from('notification_deliveries')
+    .update({
+      delivery_status: 'retried',
+      retry_count: Number(row.retry_count || 0) + 1,
+      error_message: null,
+      last_attempt_at: nowIso,
+    })
+    .eq('id', row.id);
+
+  if (updateErr) {
+    return { error: updateErr.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'notification_delivery_retried',
+    targetType: 'notification_delivery',
+    targetId: row.id,
+    reason: cleanReason,
+    metadata: {
+      user_id: row.user_id || null,
+      template_key: row.template_key,
+      channel: row.channel,
+      next_retry_count: Number(row.retry_count || 0) + 1,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true };
+}
+
+export async function updateSystemErrorStatusAction(input: {
+  errorId: string;
+  nextStatus: SystemErrorStatus;
+  notes: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'tech_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanNotes = input.notes.trim();
+  if (cleanNotes.length < 3) {
+    return { error: 'Please provide diagnostic or resolution notes.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const isResolved = input.nextStatus === 'resolved';
+
+  const { error } = await db
+    .from('system_error_events')
+    .update({
+      status: input.nextStatus,
+      resolved_by_email: isResolved ? auth.admin.email : null,
+      resolved_at: isResolved ? new Date().toISOString() : null,
+    })
+    .eq('id', input.errorId);
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'system_error_events table is not migrated yet. Run supabase/migrations/20261209_system_health_diagnostics.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `system_error_marked_${input.nextStatus}`,
+    targetType: 'system_error_event',
+    targetId: input.errorId,
+    reason: cleanNotes,
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true };
+}
+
+export async function recordOperationalErrorIncidentAction(input: {
+  affectedModule: string;
+  errorCategory: SystemErrorCategory;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  userId?: string;
+  diagnosticMessage: string;
+  technicalLogPath?: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'tech_admin', 'support']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanModule = input.affectedModule.trim();
+  const safeMsg = sanitizeDiagnosticMessage(input.diagnosticMessage);
+  if (cleanModule.length < 2 || safeMsg.length < 5) {
+    return { error: 'Affected module and diagnostic description are required.' };
+  }
+
+  const ref = `ERR-${Math.floor(10000 + Math.random() * 89999)}`;
+  const db = createPrivilegedServerClient();
+  const { error } = await db.from('system_error_events').insert({
+    error_reference: ref,
+    affected_module: cleanModule,
+    error_category: input.errorCategory,
+    severity: input.severity,
+    status: 'investigating',
+    user_id: input.userId?.trim() || null,
+    safe_diagnostic_message: safeMsg,
+    technical_log_path: input.technicalLogPath?.trim() || '/platform-admin?section=audit',
+  });
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'system_error_events table is not migrated yet. Run supabase/migrations/20261209_system_health_diagnostics.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'system_error_incident_logged',
+    targetType: 'system_error_event',
+    targetId: ref,
+    reason: safeMsg,
+    metadata: {
+      affected_module: cleanModule,
+      error_category: input.errorCategory,
+      severity: input.severity,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true, errorReference: ref };
+}
+
+export async function runSystemHealthJobAction(input: {
+  jobKey: string;
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'tech_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please provide an operational audit reason for running this job.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+
+  let jobName = 'Scheduled Diagnostic Sweep';
+  let intervalHours = 6;
+  let recordsProcessed = 0;
+  let summary = '';
+
+  if (input.jobKey === 'stale_invite_expiry_sweep') {
+    jobName = 'Invitation Expiry & Stale Cleanup';
+    intervalHours = 6;
+    const { data: updated, error } = await db
+      .from('invites')
+      .update({ status: 'expired' })
+      .eq('status', 'active')
+      .lt('expires_at', nowIso)
+      .select('id');
+    if (error) return { error: error.message };
+    recordsProcessed = (updated || []).length;
+    summary = `Swept ${recordsProcessed} stale active invitation(s) past expiry.`;
+  } else if (input.jobKey === 'contribution_reminder_check') {
+    jobName = 'Contribution Due Reminder Check';
+    intervalHours = 12;
+    const { count, error } = await db
+      .from('rotational_contributions')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'pending');
+    if (error) return { error: error.message };
+    recordsProcessed = count || 0;
+    summary = `Evaluated ${recordsProcessed} pending rotational contribution(s) for reminder eligibility.`;
+  } else if (input.jobKey === 'payout_confirmation_sla_audit') {
+    jobName = 'Payout Confirmation SLA Check';
+    intervalHours = 24;
+    const { count, error } = await db
+      .from('rotational_payouts')
+      .select('id', { count: 'exact', head: true })
+      .in('status', ['processing', 'awaiting_confirmation']);
+    if (error) return { error: error.message };
+    recordsProcessed = count || 0;
+    summary = `Checked ${recordsProcessed} in-flight/unconfirmed payout(s) against confirmation SLA.`;
+  } else if (input.jobKey === 'rotational_default_grace_sweep') {
+    jobName = 'Rotational Default & Grace Window Check';
+    intervalHours = 24;
+    const { count, error } = await db
+      .from('rotational_defaults')
+      .select('id', { count: 'exact', head: true })
+      .neq('status', 'resolved');
+    if (error) return { error: error.message };
+    recordsProcessed = count || 0;
+    summary = `Scanned ${recordsProcessed} active rotational default record(s).`;
+  } else if (input.jobKey === 'notification_retry_queue_check') {
+    jobName = 'Notification Delivery Retry Scan';
+    intervalHours = 4;
+    const { count, error } = await db
+      .from('notification_deliveries')
+      .select('id', { count: 'exact', head: true })
+      .eq('delivery_status', 'failed');
+    if (error && !isTableMissingError(error)) return { error: error.message };
+    recordsProcessed = count || 0;
+    summary = `Found ${recordsProcessed} failed notification delivery item(s) eligible for retry.`;
+  } else {
+    return { error: 'Unknown background job key.' };
+  }
+
+  const nextExecutionAt = new Date(now + intervalHours * 3600000).toISOString();
+
+  const { error: logErr } = await db.from('background_job_runs').insert({
+    job_key: input.jobKey,
+    job_name: jobName,
+    status: 'succeeded',
+    records_processed: recordsProcessed,
+    error_reference: null,
+    summary,
+    executed_at: nowIso,
+    next_execution_at: nextExecutionAt,
+  });
+
+  if (logErr && isTableMissingError(logErr)) {
+    return {
+      error:
+        'background_job_runs table is not migrated yet. Run supabase/migrations/20261209_system_health_diagnostics.sql first.',
+    };
+  }
+  if (logErr) {
+    return { error: logErr.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'background_job_executed',
+    targetType: 'background_job',
+    targetId: input.jobKey,
+    reason: cleanReason,
+    metadata: { records_processed: recordsProcessed, summary },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true, recordsProcessed, summary };
 }

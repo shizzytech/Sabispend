@@ -27,6 +27,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import type { FinancialInvestigationDetail } from '@/lib/platform-admin/financial-ops';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDateTime } from '@/lib/platform-admin/format';
 import {
   createFinancialInvestigationAction,
   requestFinancialAdjustmentAction,
@@ -226,7 +227,7 @@ export function FinancialInvestigationView({
               {detail.paymentClaims.map((c) => (
                 <TableRow key={c.id}>
                   <TableCell className="text-xs text-muted-foreground">
-                    {new Date(c.createdAt).toLocaleString()}
+                    {formatAdminDateTime(c.createdAt)}
                   </TableCell>
                   <TableCell className="text-xs font-semibold">{formatNaira(c.amount)}</TableCell>
                   <TableCell className="text-xs">
@@ -413,7 +414,7 @@ export function FinancialInvestigationView({
                       <p className="text-muted-foreground">{adj.reason}</p>
                       <p className="text-[10px] text-muted-foreground">
                         Requested by {adj.requestedByEmail} •{' '}
-                        {new Date(adj.createdAt).toLocaleString()}
+                        {formatAdminDateTime(adj.createdAt)}
                       </p>
                       {adj.status === 'pending_approval' && canApproveAdjustment && (
                         <div className="flex gap-2 pt-1">

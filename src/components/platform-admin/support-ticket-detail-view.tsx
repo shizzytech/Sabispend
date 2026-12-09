@@ -22,6 +22,7 @@ import {
   updateSupportTicketStatusAction,
 } from '@/app/platform-admin/actions';
 import type { SupportDeskTicketDetail } from '@/lib/platform-admin/support-desk';
+import { formatAdminDateTime } from '@/lib/platform-admin/format';
 import {
   SUPPORT_STATUS_FLOW,
   formatTicketCategoryLabel,
@@ -141,9 +142,9 @@ export function SupportTicketDetailView({
           </Link>
         </Button>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span>Created {new Date(ticket.createdAt).toLocaleString()}</span>
+          <span>Created {formatAdminDateTime(ticket.createdAt)}</span>
           <span>•</span>
-          <span>Updated {new Date(ticket.updatedAt).toLocaleString()}</span>
+          <span>Updated {formatAdminDateTime(ticket.updatedAt)}</span>
         </div>
       </div>
 
@@ -273,7 +274,7 @@ export function SupportTicketDetailView({
                             )}
                           </div>
                           <span className="text-[10px] text-muted-foreground">
-                            {new Date(msg.createdAt).toLocaleString()}
+                            {formatAdminDateTime(msg.createdAt)}
                           </span>
                         </div>
                         <p className="text-sm whitespace-pre-wrap">{msg.message}</p>

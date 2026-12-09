@@ -36,6 +36,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import type { PlatformGroupDetail } from '@/lib/platform-admin/group-detail';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDate, formatAdminDateTime } from '@/lib/platform-admin/format';
 import {
   investigateOrEscalateGroupAction,
   manageGroupGovernanceAction,
@@ -243,7 +244,7 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
                 <div className="rounded-lg border p-3.5 space-y-1">
                   <p className="text-xs text-muted-foreground">Creation Date</p>
                   <p className="font-medium">
-                    {new Date(group.overview.createdAt).toLocaleString()}
+                    {formatAdminDateTime(group.overview.createdAt)}
                   </p>
                 </div>
                 <div className="rounded-lg border p-3.5 space-y-1">
@@ -336,7 +337,7 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {m.joinedAt ? new Date(m.joinedAt).toLocaleDateString() : '—'}
+                        {formatAdminDate(m.joinedAt)}
                       </TableCell>
                       <TableCell className="text-xs">
                         <span className="font-medium text-emerald-700 dark:text-emerald-300">
@@ -677,7 +678,7 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {new Date(d.createdAt).toLocaleDateString()}
+                        {formatAdminDate(d.createdAt)}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -718,7 +719,7 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
                         <p className="text-xs font-semibold">{item.title}</p>
                         <p className="text-xs text-muted-foreground">{item.detail}</p>
                         <p className="text-[10px] text-muted-foreground">
-                          {new Date(item.timestamp).toLocaleString()}
+                          {formatAdminDateTime(item.timestamp)}
                         </p>
                       </div>
                       <Badge variant="outline" className="text-[10px] flex-shrink-0">

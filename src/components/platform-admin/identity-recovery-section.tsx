@@ -24,6 +24,7 @@ import {
 } from '@/app/platform-admin/actions';
 import type { PlatformControlCentreSnapshot } from '@/lib/platform-admin/data';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDate, formatAdminDateTime } from '@/lib/platform-admin/format';
 import {
   ConfirmReasonActionButton,
   MigrationNotice,
@@ -470,7 +471,7 @@ export function IdentityRecoverySection({
                       </Badge>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {new Date(cred.created_at).toLocaleDateString()}
+                      {formatAdminDate(cred.created_at)}
                     </TableCell>
                     <TableCell className="text-right space-x-1.5">
                       {!cred.revoked_at && cred.failed_attempts > 0 && canSupportMutate && (
@@ -560,7 +561,7 @@ export function IdentityRecoverySection({
                       <Badge variant="outline">{sess.recovery_source || 'invite'}</Badge>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {sess.last_seen_at ? new Date(sess.last_seen_at).toLocaleString() : '—'}
+                      {formatAdminDateTime(sess.last_seen_at)}
                     </TableCell>
                     <TableCell className="text-right">
                       {canSupportMutate && (

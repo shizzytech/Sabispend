@@ -33,6 +33,7 @@ import {
 } from '@/app/platform-admin/actions';
 import type { InvitationDetail } from '@/lib/platform-admin/invites-ops';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDateTime } from '@/lib/platform-admin/format';
 import { ConfirmReasonActionButton } from '@/components/platform-admin/trust-and-support-sections';
 import {
   AlertTriangle,
@@ -148,7 +149,7 @@ export function InvitationDetailView({ detail, adminRole }: InvitationDetailView
         title: `Expiry extended by ${extendDays} days`,
         description:
           'expiresAt' in res && res.expiresAt
-            ? `New deadline: ${new Date(res.expiresAt).toLocaleString()}`
+            ? `New deadline: ${formatAdminDateTime(res.expiresAt)}`
             : undefined,
       });
       router.refresh();
@@ -249,7 +250,7 @@ export function InvitationDetailView({ detail, adminRole }: InvitationDetailView
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            Created {new Date(invite.createdAt).toLocaleString()} • Group:{' '}
+            Created {formatAdminDateTime(invite.createdAt)} • Group:{' '}
             <span className="font-medium text-foreground">{invite.groupName}</span>
           </p>
         </div>
@@ -423,7 +424,7 @@ export function InvitationDetailView({ detail, adminRole }: InvitationDetailView
             <p className="text-muted-foreground">
               Expires:{' '}
               {invite.expiresAt
-                ? new Date(invite.expiresAt).toLocaleString()
+                ? formatAdminDateTime(invite.expiresAt)
                 : 'No expiry set'}
             </p>
           </CardContent>

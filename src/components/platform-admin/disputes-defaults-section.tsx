@@ -35,6 +35,7 @@ import { useToast } from '@/hooks/use-toast';
 import { recordPlatformDisputeAction } from '@/app/platform-admin/actions';
 import type { PlatformControlCentreSnapshot } from '@/lib/platform-admin/data';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDate } from '@/lib/platform-admin/format';
 import { MigrationNotice } from '@/components/platform-admin/trust-and-support-sections';
 import { AlertTriangle, Loader2, Plus, Scale, Search, ShieldCheck } from 'lucide-react';
 
@@ -298,7 +299,7 @@ export function DisputesDefaultsSection({
                     </Badge>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {new Date(item.createdAt).toLocaleDateString()}
+                    {formatAdminDate(item.createdAt)}
                   </TableCell>
                   <TableCell className="text-right">
                     <Button asChild size="sm" variant="outline">

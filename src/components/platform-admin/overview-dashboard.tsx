@@ -24,6 +24,7 @@ import type {
   OperationalAlertItem,
   OverviewMetrics,
 } from '@/lib/platform-admin/data';
+import { formatAdminDateTime } from '@/lib/platform-admin/format';
 
 interface OverviewDashboardProps {
   overview: OverviewMetrics;
@@ -297,7 +298,7 @@ export function OverviewDashboard({
                       </div>
                       <p className="text-xs text-muted-foreground truncate">{item.detail}</p>
                       <p className="text-[10px] text-muted-foreground">
-                        {new Date(item.timestamp).toLocaleString()}
+                        {formatAdminDateTime(item.timestamp)}
                       </p>
                     </div>
                     <Badge variant="outline" className="text-[10px] flex-shrink-0">

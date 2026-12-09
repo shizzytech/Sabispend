@@ -27,6 +27,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import type { IdentityRecoveryInvestigationDetail } from '@/lib/platform-admin/identity-recovery';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import { formatAdminDateTime } from '@/lib/platform-admin/format';
 import {
   createIdentityReconciliationAction,
   initiateRecoveryAssistanceAdminAction,
@@ -416,7 +417,7 @@ export function IdentityInvestigationView({
                   </div>
                   <p>{rc.reason}</p>
                   <p className="text-[10px] text-muted-foreground">
-                    Requested by {rc.requestedByEmail} • {new Date(rc.createdAt).toLocaleString()}
+                    Requested by {rc.requestedByEmail} • {formatAdminDateTime(rc.createdAt)}
                   </p>
                   {rc.approvedByEmail && (
                     <p className="text-[10px] text-emerald-700 dark:text-emerald-300">
@@ -527,7 +528,7 @@ export function IdentityInvestigationView({
                 <TableRow key={ev.id}>
                   <TableCell className="font-mono text-xs">{ev.eventType}</TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {new Date(ev.createdAt).toLocaleString()}
+                    {formatAdminDateTime(ev.createdAt)}
                   </TableCell>
                 </TableRow>
               ))}
