@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { requirePlatformAdminPageAccess } from '@/lib/platform-admin/page-guard';
-import { fetchPlatformMemberDetail } from '@/lib/platform-admin/member-detail';
+import { adminUsers } from '@/lib/platform-admin/service-layer';
 import { ControlCentreShell } from '@/components/platform-admin/control-centre-shell';
 import { MemberProfileView } from '@/components/platform-admin/member-profile-view';
 
@@ -18,7 +18,7 @@ export default async function PlatformAdminMemberPage({
 
   const { admin } = guard;
   const { userId } = await params;
-  const member = await fetchPlatformMemberDetail(userId);
+  const member = await adminUsers.getProfile(userId, { admin });
   if (!member) {
     notFound();
   }

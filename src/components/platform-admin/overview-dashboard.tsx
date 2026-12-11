@@ -1,5 +1,6 @@
 'use client';
 
+import * as React from 'react';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,12 +25,25 @@ import type {
   OperationalAlertItem,
   OverviewMetrics,
 } from '@/lib/platform-admin/data';
+import type { PlatformActivityMapData } from '@/lib/platform-admin/activity-map';
+import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
 import { formatAdminDateTime } from '@/lib/platform-admin/format';
+import { PlatformActivityMap } from '@/components/platform-admin/platform-activity-map';
+import { SafeActionCentreCard } from '@/components/platform-admin/safe-action-centre';
 
 interface OverviewDashboardProps {
+  adminName?: string;
   overview: OverviewMetrics;
   alerts: OperationalAlertItem[];
   recentActivity: ActivityTimelineItem[];
+  activityMap: PlatformActivityMapData;
+  adminRole: PlatformAdminRole;
+  recoveryAlertCount?: number;
+  safeActionTargets: {
+    groups: Array<{ id: string; name: string }>;
+    users: Array<{ id: string; display_name: string | null }>;
+    activeInvites: Array<{ id: string; token: string; groupName: string }>;
+  };
 }
 
 function formatNaira(amount: number) {
@@ -37,52 +51,57 @@ function formatNaira(amount: number) {
 }
 
 export function OverviewDashboard({
+  adminName = 'Administrator',
   overview,
   alerts,
   recentActivity,
+  activityMap,
+  adminRole,
+  recoveryAlertCount = 0,
+  safeActionTargets,
 }: OverviewDashboardProps) {
   const kpiCards = [
     {
-      label: 'Total Members',
+      label: 'Members',
       value: overview.totalMembers.toLocaleString(),
-      subtext: `${overview.activeMembers30d.toLocaleString()} active in 30d`,
+      subtext: `${overview.guestMembers} guest • ${overview.registeredMembers} registered (${overview.activeMembers30d} active 30d)`,
       icon: Users,
       href: '/platform-admin?section=users',
     },
     {
-      label: 'Guest vs Registered',
-      value: `${overview.guestMembers} / ${overview.registeredMembers}`,
-      subtext: 'Guest members / Supabase Auth accounts',
-      icon: UserCheck,
-      href: '/platform-admin?section=users',
-    },
-    {
-      label: 'Total Groups & Cycles',
+      label: 'Groups',
       value: overview.totalGroups.toLocaleString(),
-      subtext: `${overview.activeContributionCycles} active Ajo • ${overview.activeSavingsPlans} savings`,
+      subtext: `${overview.activeSavingsPlans} active savings plans`,
       icon: Layers,
       href: '/platform-admin?section=groups',
     },
     {
-      label: 'Pending Contributions',
-      value: overview.pendingContributionsCount.toLocaleString(),
-      subtext: `${formatNaira(overview.financials.moneySubmitted)} awaiting verification`,
-      icon: Clock,
-      href: '/platform-admin?section=contributions&filter=pending',
-    },
-    {
-      label: 'Pending Payouts',
-      value: overview.pendingPayoutsCount.toLocaleString(),
-      subtext: 'Ready rotational rounds & withdrawals',
+      label: 'Active Cycles',
+      value: overview.activeContributionCycles.toLocaleString(),
+      subtext: `${overview.pendingContributionsCount} pending claims • ${overview.pendingPayoutsCount} pending payouts`,
       icon: Landmark,
-      href: '/platform-admin?section=contributions&filter=payouts',
+      href: '/platform-admin?section=contributions',
     },
     {
-      label: 'Open Tickets & Disputes',
-      value: `${overview.openSupportTicketsCount} / ${overview.unresolvedDisputesCount}`,
-      subtext: 'Support tickets / unresolved defaults',
+      label: 'Support Tickets',
+      value: overview.openSupportTicketsCount.toLocaleString(),
+      subtext: 'Open complaints & operational requests',
       icon: Headphones,
+      href: '/platform-admin?section=support',
+    },
+    {
+      label: 'Disputes & Defaults',
+      value: overview.unresolvedDisputesCount.toLocaleString(),
+      subtext: `${formatNaira(overview.financials.moneyDisputed)} currently disputed`,
+      icon: AlertTriangle,
       href: '/platform-admin?section=disputes',
+    },
+    {
+      label: 'Recovery Alerts',
+      value: recoveryAlertCount.toLocaleString(),
+      subtext: 'Failed recovery keys & duplicate identities',
+      icon: KeyRound,
+      href: '/platform-admin?section=recovery',
     },
   ];
 
@@ -124,15 +143,20 @@ export function OverviewDashboard({
     },
   ];
 
+  const [alertFilter, setAlertFilter] = React.useState<'all' | 'critical' | 'warning' | 'info'>('all');
+  const filteredAlerts = alerts.filter(
+    (a) => alertFilter === 'all' || a.severity === alertFilter
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h1 className="font-headline text-2xl sm:text-3xl font-bold">
-            Platform Command Overview
+            Welcome back, {adminName}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Live SabiSpend operational health, separated financial ledger states, actionable alerts, and recent events.
+            Platform operational overview — separated financial ledger states, attention queue, and live activity.
           </p>
         </div>
         <Badge variant="outline" className="w-fit">
@@ -202,21 +226,41 @@ export function OverviewDashboard({
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-5">
-        {/* B. Operational Alerts: Requires Attention */}
+        {/* B. Attention Queue */}
         <Card className="lg:col-span-3">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <ShieldAlert className="h-5 w-5 text-amber-600" />
-              Requires Attention
-            </CardTitle>
-            <CardDescription>
-              Clickable operational alerts detected across platform accounts, cycles, invites, and recovery.
-            </CardDescription>
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <ShieldAlert className="h-5 w-5 text-amber-600" />
+                  Attention Queue ({alerts.length})
+                </CardTitle>
+                <CardDescription>
+                  Prioritized issues detected across guest recovery, duplicates, unconfirmed payouts, overdue support, invites, and failed payments.
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {(['all', 'critical', 'warning', 'info'] as const).map((sev) => (
+                  <button
+                    key={sev}
+                    type="button"
+                    onClick={() => setAlertFilter(sev)}
+                    className={`px-2 py-1 rounded text-[11px] font-medium capitalize border transition-colors ${
+                      alertFilter === sev
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {sev}
+                  </button>
+                ))}
+              </div>
+            </div>
           </CardHeader>
           <CardContent>
-            {alerts.length > 0 ? (
+            {filteredAlerts.length > 0 ? (
               <div className="space-y-2.5">
-                {alerts.map((alert) => {
+                {filteredAlerts.map((alert) => {
                   const Icon =
                     alert.severity === 'critical'
                       ? AlertCircle
@@ -313,6 +357,17 @@ export function OverviewDashboard({
           </CardContent>
         </Card>
       </div>
+
+      {/* E. Platform Activity Map */}
+      <PlatformActivityMap activityMap={activityMap} />
+
+      {/* D. Safe Action Centre */}
+      <SafeActionCentreCard
+        adminRole={adminRole}
+        groups={safeActionTargets.groups}
+        users={safeActionTargets.users}
+        activeInvites={safeActionTargets.activeInvites}
+      />
     </div>
   );
 }

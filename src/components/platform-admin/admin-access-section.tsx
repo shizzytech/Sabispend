@@ -27,12 +27,17 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import {
   grantPlatformAdminAction,
+  reviewPendingSuperAdminAction,
   revokePlatformAdminSessionsAction,
   togglePlatformAdminActiveAction,
   updatePlatformAdminPolicyAction,
 } from '@/app/platform-admin/actions';
 import type { PlatformControlCentreSnapshot } from '@/lib/platform-admin/data';
 import type { PlatformAdminRole } from '@/lib/platform-admin/auth';
+import {
+  PLATFORM_BOUNDARY_POLICIES,
+  type BoundaryEnforcementLevel,
+} from '@/lib/platform-admin/boundaries';
 import { formatAdminDateTime } from '@/lib/platform-admin/format';
 import {
   ALL_PLATFORM_ADMIN_ROLES,
@@ -70,6 +75,32 @@ const SECURITY_CONTROLS_CHECKLIST = [
   'Session lifetime limits (max_session_hours) and global session revocation invalidate stale tokens.',
 ];
 
+const BOUNDARY_BADGE_MAP: Record<
+  BoundaryEnforcementLevel,
+  { label: string; className: string }
+> = {
+  role_gated: {
+    label: 'Role Gated',
+    className: 'border-sky-300 bg-sky-50 text-sky-800 dark:bg-sky-950/40 dark:text-sky-300',
+  },
+  restricted: {
+    label: 'Restricted',
+    className: 'border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
+  },
+  prohibited: {
+    label: 'Prohibited',
+    className: 'border-red-300 bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300',
+  },
+  controlled_approval: {
+    label: 'Controlled Approval',
+    className: 'border-violet-300 bg-violet-50 text-violet-800 dark:bg-violet-950/40 dark:text-violet-300',
+  },
+  strong_approval: {
+    label: 'Strong Approval',
+    className: 'border-rose-300 bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+  },
+};
+
 export function AdminAccessSection({
   snapshot,
   adminRole,
@@ -86,6 +117,7 @@ export function AdminAccessSection({
   const [newRequireMfa, setNewRequireMfa] = React.useState(false);
   const [newMaxHours, setNewMaxHours] = React.useState('12');
   const [grantReason, setGrantReason] = React.useState('');
+  const [confirmationPhrase, setConfirmationPhrase] = React.useState('');
   const [grantConfirmed, setGrantConfirmed] = React.useState(false);
   const [grantingAdmin, setGrantingAdmin] = React.useState(false);
 
@@ -113,20 +145,31 @@ export function AdminAccessSection({
         email: newAdminEmail,
         role: newAdminRole,
         displayName: newAdminName,
-        requireMfa: newRequireMfa,
+        requireMfa: newAdminRole === 'super_admin' ? true : newRequireMfa,
         maxSessionHours: Number(newMaxHours) || 12,
         reason: grantReason,
+        confirmationPhrase: newAdminRole === 'super_admin' ? confirmationPhrase : undefined,
       });
-      if (res?.error) {
+      if ('error' in res && res.error) {
         toast({ variant: 'destructive', title: 'Could not grant access', description: res.error });
         return;
       }
-      toast({
-        title: `Granted ${PLATFORM_ADMIN_ROLE_META[newAdminRole].label} to ${newAdminEmail}`,
-      });
+      if ('pendingSecondApproval' in res && res.pendingSecondApproval) {
+        toast({
+          title: 'Super Admin elevation queued',
+          description:
+            res.message ||
+            `Pending second Super Admin approval for ${newAdminEmail}.`,
+        });
+      } else {
+        toast({
+          title: `Granted ${PLATFORM_ADMIN_ROLE_META[newAdminRole].label} to ${newAdminEmail}`,
+        });
+      }
       setNewAdminEmail('');
       setNewAdminName('');
       setGrantReason('');
+      setConfirmationPhrase('');
       setGrantConfirmed(false);
       router.refresh();
     } finally {
@@ -289,7 +332,9 @@ export function AdminAccessSection({
                     onValueChange={(v) => {
                       const next = v as PlatformAdminRole;
                       setNewAdminRole(next);
-                      setNewRequireMfa(PLATFORM_ADMIN_ROLE_META[next].mfaRecommended);
+                      setNewRequireMfa(
+                        next === 'super_admin' ? true : PLATFORM_ADMIN_ROLE_META[next].mfaRecommended
+                      );
                     }}
                   >
                     <SelectTrigger className="h-9">
@@ -313,7 +358,11 @@ export function AdminAccessSection({
                         Blocks AAL1 sessions
                       </p>
                     </div>
-                    <Switch checked={newRequireMfa} onCheckedChange={setNewRequireMfa} />
+                    <Switch
+                      checked={newAdminRole === 'super_admin' ? true : newRequireMfa}
+                      disabled={newAdminRole === 'super_admin'}
+                      onCheckedChange={setNewRequireMfa}
+                    />
                   </div>
                   <div className="rounded border p-2.5 space-y-1">
                     <Label className="text-xs">Session Max (hrs)</Label>
@@ -337,6 +386,34 @@ export function AdminAccessSection({
                     className="h-9"
                   />
                 </div>
+
+                {newAdminRole === 'super_admin' && (
+                  <div className="rounded-md border border-rose-300 bg-rose-50/70 dark:bg-rose-950/30 p-3 space-y-2">
+                    <div className="flex items-start gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">Super Admin Strong Approval Required</p>
+                        <p className="text-[11px] opacity-90">
+                          Requires AAL2 MFA, a 10+ character justification, mandatory MFA on the target account, and second Super Admin sign-off when another active Super Admin exists.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-rose-900 dark:text-rose-200">
+                        Type confirmation phrase:{' '}
+                        <code className="font-mono font-semibold">
+                          GRANT SUPER ADMIN {(newAdminEmail.trim() || 'EMAIL@DOMAIN.COM').toUpperCase()}
+                        </code>
+                      </Label>
+                      <Input
+                        value={confirmationPhrase}
+                        onChange={(e) => setConfirmationPhrase(e.target.value)}
+                        placeholder={`GRANT SUPER ADMIN ${(newAdminEmail.trim() || 'EMAIL@DOMAIN.COM').toUpperCase()}`}
+                        className="h-8 text-xs font-mono bg-background"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <label className="flex items-start gap-2 text-xs cursor-pointer pt-1">
                   <Checkbox
@@ -612,6 +689,166 @@ export function AdminAccessSection({
           </CardContent>
         </Card>
       </div>
+
+      {/* Pending Super Admin Elevation Queue (Dual-Control) */}
+      {snapshot.adminAccess.pendingSuperAdminRequests.length > 0 && (
+        <Card className="border-rose-300/80 bg-rose-50/30 dark:bg-rose-950/10">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2 text-rose-800 dark:text-rose-200">
+              <ShieldAlert className="h-4 w-4" />
+              Pending Super Admin Elevation Approvals (
+              {snapshot.adminAccess.pendingSuperAdminRequests.length})
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Creating another Super Admin requires sign-off from a second independent Super Admin verified at AAL2.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {snapshot.adminAccess.pendingSuperAdminRequests.map((req) => {
+              const isRequester =
+                req.requestedByEmail.toLowerCase() === currentAdminEmail.toLowerCase();
+              return (
+                <div
+                  key={req.id}
+                  className="rounded-lg border bg-background p-3 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-sm">{req.targetEmail}</span>
+                      {req.displayName && (
+                        <span className="text-xs text-muted-foreground">({req.displayName})</span>
+                      )}
+                      <Badge variant="outline" className="text-[10px]">
+                        MFA Required · {req.maxSessionHours}h session cap
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Requested by <span className="font-medium text-foreground">{req.requestedByEmail}</span> ·{' '}
+                      {formatAdminDateTime(req.createdAt)}
+                    </p>
+                    <p className="text-xs">Justification: {req.reason}</p>
+                    {isRequester && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                        Awaiting a different active Super Admin to review (dual-control separation enforced).
+                      </p>
+                    )}
+                  </div>
+                  {isSuperAdmin && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!isRequester && (
+                        <ConfirmReasonActionButton
+                          triggerLabel="Approve Elevation"
+                          variant="outline"
+                          title={`Approve Super Admin for ${req.targetEmail}?`}
+                          description="Grants full Super Admin governance privileges with mandatory MFA enforcement."
+                          actionLabel="Approve Super Admin"
+                          onConfirm={async (reason) => {
+                            const res = await reviewPendingSuperAdminAction({
+                              requestId: req.id,
+                              decision: 'approved',
+                              reason,
+                            });
+                            if ('error' in res && res.error) {
+                              toast({
+                                variant: 'destructive',
+                                title: 'Approval blocked',
+                                description: res.error,
+                              });
+                            } else {
+                              toast({ title: `Approved Super Admin for ${req.targetEmail}` });
+                              router.refresh();
+                            }
+                          }}
+                        />
+                      )}
+                      {!isRequester && (
+                        <ConfirmReasonActionButton
+                          triggerLabel="Reject"
+                          variant="outline"
+                          title={`Reject Super Admin request for ${req.targetEmail}?`}
+                          description="Removes this pending elevation request from the approval queue."
+                          actionLabel="Confirm Reject"
+                          onConfirm={async (reason) => {
+                            const res = await reviewPendingSuperAdminAction({
+                              requestId: req.id,
+                              decision: 'rejected',
+                              reason,
+                            });
+                            if ('error' in res && res.error) {
+                              toast({
+                                variant: 'destructive',
+                                title: 'Action failed',
+                                description: res.error,
+                              });
+                            } else {
+                              toast({ title: `Rejected elevation request for ${req.targetEmail}` });
+                              router.refresh();
+                            }
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Hard Platform Boundaries & Data Minimization Policy */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Lock className="h-4 w-4 text-primary" />
+            Platform Hard Boundaries &amp; Operational Safeguards
+          </CardTitle>
+          <CardDescription className="text-xs">
+            Server-enforced boundaries that apply even to the platform owner and Super Admins. Private member-to-member activity outside legitimate operational issues remains hidden by default.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="rounded-md border border-amber-300/70 bg-amber-50/50 dark:bg-amber-950/20 p-3 text-xs flex items-start gap-2">
+            <ShieldCheck className="h-4 w-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold">Member Privacy &amp; Data Minimization Principle: </span>
+              Platform administrators cannot browse private member-to-member messages, personal notes, full bank account numbers, recovery secrets, or raw payment credentials. Sensitive views require specific operational roles and are recorded in the immutable audit log.
+            </div>
+          </div>
+
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Operation</TableHead>
+                <TableHead>Policy</TableHead>
+                <TableHead>Classification</TableHead>
+                <TableHead>Enforced Technical Control</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {PLATFORM_BOUNDARY_POLICIES.map((policy) => {
+                const badgeMeta = BOUNDARY_BADGE_MAP[policy.level];
+                return (
+                  <TableRow key={policy.operation}>
+                    <TableCell className="font-medium text-xs">{policy.operation}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {policy.recommendedPolicy}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className={`text-[10px] ${badgeMeta.className}`}>
+                        {badgeMeta.label}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs font-mono text-muted-foreground">
+                      {policy.enforcedControl}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </div>
   );
 }

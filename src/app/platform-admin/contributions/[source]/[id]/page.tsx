@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { requirePlatformAdminPageAccess } from '@/lib/platform-admin/page-guard';
-import { fetchFinancialInvestigationDetail } from '@/lib/platform-admin/financial-ops';
+import { adminFinancial } from '@/lib/platform-admin/service-layer';
 import { ControlCentreShell } from '@/components/platform-admin/control-centre-shell';
 import { FinancialInvestigationView } from '@/components/platform-admin/financial-investigation-view';
 
@@ -22,7 +22,7 @@ export default async function PlatformAdminFinancialInvestigationPage({
     notFound();
   }
 
-  const detail = await fetchFinancialInvestigationDetail(source, id);
+  const detail = await adminFinancial.getContributionInvestigation(source, id, { admin });
   if (!detail) {
     notFound();
   }

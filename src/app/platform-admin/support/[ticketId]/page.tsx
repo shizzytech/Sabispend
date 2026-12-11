@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { requirePlatformAdminPageAccess } from '@/lib/platform-admin/page-guard';
-import { fetchSupportDeskTicketDetail } from '@/lib/platform-admin/support-desk';
+import { adminSupport } from '@/lib/platform-admin/service-layer';
 import { ControlCentreShell } from '@/components/platform-admin/control-centre-shell';
 import { SupportTicketDetailView } from '@/components/platform-admin/support-ticket-detail-view';
 
@@ -18,7 +18,7 @@ export default async function PlatformAdminSupportTicketPage({
 
   const { admin } = guard;
   const { ticketId } = await params;
-  const ticket = await fetchSupportDeskTicketDetail(ticketId);
+  const ticket = await adminSupport.getTicket(ticketId, { admin });
   if (!ticket) {
     notFound();
   }

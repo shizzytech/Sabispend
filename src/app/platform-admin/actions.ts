@@ -38,6 +38,17 @@ import {
   type SystemErrorCategory,
   type SystemErrorStatus,
 } from '@/lib/platform-admin/system-health-ops';
+import {
+  FEATURE_ROLLOUTS_SETTINGS_KEY,
+  isForbiddenSecurityFlagKey,
+  mergeStoredFeatureRollouts,
+  sanitizeSingleFeatureRollout,
+  type FeatureRolloutStrategy,
+} from '@/lib/platform-config/rollouts';
+import {
+  PENDING_SUPER_ADMIN_REQUESTS_KEY,
+  type PendingSuperAdminRequest,
+} from '@/lib/platform-admin/boundaries';
 
 async function requireAuthorizedAdmin(allowedRoles?: PlatformAdminRole[]) {
   const session = await getPlatformAdminSession();
@@ -480,6 +491,7 @@ export async function grantPlatformAdminAction(input: {
   requireMfa?: boolean;
   maxSessionHours?: number;
   reason?: string;
+  confirmationPhrase?: string;
 }) {
   const auth = await requireAuthorizedAdmin(['super_admin']);
   if ('error' in auth) return { error: auth.error };
@@ -496,12 +508,98 @@ export async function grantPlatformAdminAction(input: {
     1,
     Math.min(72, Math.round(Number(input.maxSessionHours || 12)))
   );
-  const requireMfa = Boolean(input.requireMfa);
+  const requireMfa = input.role === 'super_admin' ? true : Boolean(input.requireMfa);
   const cleanReason =
     input.reason?.trim() || `Assigned role ${input.role} via Admin Access Management`;
 
   const db = createPrivilegedServerClient();
   const nowIso = new Date().toISOString();
+
+  if (input.role === 'super_admin') {
+    const expectedPhrase = `GRANT SUPER ADMIN ${email.toUpperCase()}`;
+    if ((input.confirmationPhrase || '').trim().toUpperCase() !== expectedPhrase) {
+      return {
+        error: `Strong approval required: type "${expectedPhrase}" to authorize creating another Super Admin.`,
+      };
+    }
+    if (cleanReason.length < 10) {
+      return {
+        error: 'Super Admin creation requires an explicit justification (at least 10 characters).',
+      };
+    }
+    if (auth.admin.mfaEnrolled && !auth.admin.mfaVerified) {
+      return {
+        error: 'MFA verification (AAL2) is required before granting Super Admin privileges.',
+      };
+    }
+
+    const { data: activeSupers } = await db
+      .from('platform_admins')
+      .select('id, email, auth_user_id')
+      .eq('role', 'super_admin')
+      .eq('is_active', true);
+
+    const otherActiveSupers = (activeSupers || []).filter(
+      (s) =>
+        s.email?.toLowerCase() !== auth.admin.email &&
+        s.auth_user_id !== auth.admin.authUser.id &&
+        s.email?.toLowerCase() !== email
+    );
+
+    // If another active Super Admin exists, require second Super Admin sign-off
+    if (otherActiveSupers.length > 0) {
+      const { data: existingRow } = await db
+        .from('platform_settings')
+        .select('value')
+        .eq('key', PENDING_SUPER_ADMIN_REQUESTS_KEY)
+        .maybeSingle();
+
+      const currentQueue = Array.isArray(existingRow?.value)
+        ? (existingRow.value as PendingSuperAdminRequest[])
+        : [];
+      const reqId = `sup-${Date.now().toString(36)}`;
+      const nextQueue: PendingSuperAdminRequest[] = [
+        ...currentQueue.filter((q) => q.targetEmail !== email),
+        {
+          id: reqId,
+          targetEmail: email,
+          displayName: input.displayName?.trim() || null,
+          requireMfa: true,
+          maxSessionHours,
+          requestedByEmail: auth.admin.email,
+          reason: cleanReason,
+          createdAt: nowIso,
+        },
+      ];
+
+      await db.from('platform_settings').upsert(
+        {
+          key: PENDING_SUPER_ADMIN_REQUESTS_KEY,
+          value: nextQueue,
+          description: 'Pending Super Admin elevation requests requiring second Super Admin approval.',
+          updated_by: auth.admin.email,
+          updated_at: nowIso,
+        },
+        { onConflict: 'key' }
+      );
+
+      await recordPlatformAdminAuditLog({
+        admin: auth.admin,
+        action: 'super_admin_elevation_requested',
+        targetType: 'platform_admin',
+        targetId: email,
+        reason: cleanReason,
+        metadata: { request_id: reqId, awaits_second_super_admin: true },
+      });
+
+      revalidatePath('/platform-admin');
+      return {
+        success: true,
+        pendingSecondApproval: true,
+        message: `Super Admin elevation queued for ${email}. A second active Super Admin must approve before access is activated.`,
+      };
+    }
+  }
 
   let { error } = await db.from('platform_admins').upsert(
     {
@@ -545,7 +643,10 @@ export async function grantPlatformAdminAction(input: {
 
   await recordPlatformAdminAuditLog({
     admin: auth.admin,
-    action: 'platform_admin_granted',
+    action:
+      input.role === 'super_admin'
+        ? 'super_admin_privilege_granted'
+        : 'platform_admin_granted',
     targetType: 'platform_admin',
     targetId: email,
     reason: cleanReason,
@@ -553,6 +654,90 @@ export async function grantPlatformAdminAction(input: {
       role: input.role,
       require_mfa: requireMfa,
       max_session_hours: maxSessionHours,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true };
+}
+
+export async function reviewPendingSuperAdminAction(input: {
+  requestId: string;
+  decision: 'approved' | 'rejected';
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 5) {
+    return { error: 'Approval or rejection reason (at least 5 characters) is required.' };
+  }
+
+  if (auth.admin.mfaEnrolled && !auth.admin.mfaVerified) {
+    return { error: 'MFA verification (AAL2) required to approve Super Admin elevations.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const { data: row } = await db
+    .from('platform_settings')
+    .select('value')
+    .eq('key', PENDING_SUPER_ADMIN_REQUESTS_KEY)
+    .maybeSingle();
+
+  const queue = Array.isArray(row?.value)
+    ? (row.value as PendingSuperAdminRequest[])
+    : [];
+  const targetReq = queue.find((r) => r.id === input.requestId);
+  if (!targetReq) {
+    return { error: 'Pending Super Admin request not found or already resolved.' };
+  }
+
+  if (targetReq.requestedByEmail.toLowerCase() === auth.admin.email) {
+    return {
+      error: 'Dual-control rule: a different Super Admin must approve this elevation request.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  if (input.decision === 'approved') {
+    const { error: upsertErr } = await db.from('platform_admins').upsert(
+      {
+        email: targetReq.targetEmail,
+        display_name: targetReq.displayName,
+        role: 'super_admin',
+        is_active: true,
+        granted_by: `${targetReq.requestedByEmail} + ${auth.admin.email}`,
+        require_mfa: true,
+        max_session_hours: targetReq.maxSessionHours,
+        updated_at: nowIso,
+      },
+      { onConflict: 'email' }
+    );
+    if (upsertErr) return { error: upsertErr.message };
+  }
+
+  const remaining = queue.filter((r) => r.id !== input.requestId);
+  await db.from('platform_settings').upsert(
+    {
+      key: PENDING_SUPER_ADMIN_REQUESTS_KEY,
+      value: remaining,
+      description: 'Pending Super Admin elevation requests requiring second Super Admin approval.',
+      updated_by: auth.admin.email,
+      updated_at: nowIso,
+    },
+    { onConflict: 'key' }
+  );
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: `super_admin_elevation_${input.decision}`,
+    targetType: 'platform_admin',
+    targetId: targetReq.targetEmail,
+    reason: cleanReason,
+    metadata: {
+      request_id: input.requestId,
+      requested_by: targetReq.requestedByEmail,
     },
   });
 
@@ -632,6 +817,13 @@ export async function updatePlatformAdminPolicyAction(input: {
 
   if (!targetRow) {
     return { error: 'Administrator record not found.' };
+  }
+
+  if (targetRow.role !== 'super_admin' && input.role === 'super_admin') {
+    return {
+      error:
+        'Elevating an administrator to Super Admin requires strong additional approval via the Grant / Elevation workflow (typed confirmation, MFA AAL2, and peer Super Admin sign-off where applicable).',
+    };
   }
 
   if (
@@ -1045,7 +1237,12 @@ export async function manageGroupGovernanceAction(input: {
   restrictedOperations?: string[];
   reason: string;
 }) {
-  const auth = await requireAuthorizedAdmin(['super_admin', 'support', 'finance_ops']);
+  const auth = await requireAuthorizedAdmin([
+    'super_admin',
+    'platform_admin',
+    'support',
+    'finance_ops',
+  ]);
   if ('error' in auth) return { error: auth.error };
 
   const cleanReason = input.reason.trim();
@@ -1324,6 +1521,34 @@ export async function reviewFinancialAdjustmentAction(input: {
   }
 
   const db = createPrivilegedServerClient();
+  const { data: adjRow } = await db
+    .from('financial_adjustments')
+    .select('id, requested_by_email')
+    .eq('id', input.adjustmentId)
+    .maybeSingle();
+
+  if (
+    adjRow &&
+    input.decision === 'approved' &&
+    adjRow.requested_by_email?.toLowerCase() === auth.admin.email
+  ) {
+    const { data: otherApprovers } = await db
+      .from('platform_admins')
+      .select('id, email')
+      .in('role', ['super_admin', 'finance_ops'])
+      .eq('is_active', true);
+
+    const hasSecondApprover = (otherApprovers || []).some(
+      (a) => a.email?.toLowerCase() !== auth.admin.email
+    );
+    if (hasSecondApprover) {
+      return {
+        error:
+          'Dual-control policy: a second Finance Ops or Super Admin must approve adjustments you requested.',
+      };
+    }
+  }
+
   const { error } = await db
     .from('financial_adjustments')
     .update({
@@ -2956,4 +3181,242 @@ export async function runSystemHealthJobAction(input: {
 
   revalidatePath('/platform-admin');
   return { success: true, recordsProcessed, summary };
+}
+
+export async function startAssistedReproductionSessionAction(input: {
+  targetUserId: string;
+  durationMinutes: number;
+  reason: string;
+  confirmationChecked: boolean;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'platform_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 10) {
+    return {
+      error: 'Please enter a specific investigation reason (at least 10 characters).',
+    };
+  }
+  if (!input.confirmationChecked) {
+    return {
+      error:
+        'Confirm the read-only reproduction restrictions checkbox before starting a session.',
+    };
+  }
+
+  const durationMinutes = Math.max(
+    5,
+    Math.min(30, Math.round(Number(input.durationMinutes || 10)))
+  );
+  const db = createPrivilegedServerClient();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresAtIso = new Date(nowMs + durationMinutes * 60 * 1000).toISOString();
+
+  // Close any stale active reproduction sessions for this admin + user
+  await db
+    .from('assisted_support_sessions')
+    .update({ status: 'ended', ended_at: nowIso })
+    .eq('admin_auth_id', auth.admin.authUser.id)
+    .eq('target_user_id', input.targetUserId)
+    .eq('status', 'active');
+
+  const { data: created, error } = await db
+    .from('assisted_support_sessions')
+    .insert({
+      admin_auth_id: auth.admin.authUser.id,
+      admin_email: auth.admin.email,
+      admin_role: auth.admin.role,
+      target_user_id: input.targetUserId,
+      reason: cleanReason,
+      duration_minutes: durationMinutes,
+      started_at: nowIso,
+      expires_at: expiresAtIso,
+      status: 'active',
+    })
+    .select('id, expires_at')
+    .single();
+
+  if (error && isTableMissingError(error)) {
+    return {
+      error:
+        'assisted_support_sessions table is not migrated yet. Run supabase/migrations/20261209_assisted_support_sessions.sql first.',
+    };
+  }
+  if (error || !created) {
+    return { error: error?.message || 'Could not start reproduction session.' };
+  }
+
+  await Promise.all([
+    recordPlatformAdminAuditLog({
+      admin: auth.admin,
+      action: 'assisted_support_reproduction_started',
+      targetType: 'user',
+      targetId: input.targetUserId,
+      reason: cleanReason,
+      metadata: {
+        assisted_session_id: created.id,
+        duration_minutes: durationMinutes,
+        expires_at: expiresAtIso,
+        read_only_sandbox: true,
+      },
+    }),
+    db.from('security_audit_logs').insert({
+      user_id: input.targetUserId,
+      actor_user_id: auth.admin.appUserId,
+      event_type: 'assisted_support_view_started',
+      metadata: {
+        admin_email: auth.admin.email,
+        duration_minutes: durationMinutes,
+        read_only: true,
+      },
+    }),
+  ]);
+
+  revalidatePath(`/platform-admin/users/${input.targetUserId}`);
+  revalidatePath(`/platform-admin/users/${input.targetUserId}/experience`);
+  return { success: true, sessionId: created.id, expiresAt: created.expires_at };
+}
+
+export async function endAssistedReproductionSessionAction(input: {
+  sessionId: string;
+  targetUserId: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin', 'platform_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const db = createPrivilegedServerClient();
+  const nowIso = new Date().toISOString();
+  const { error } = await db
+    .from('assisted_support_sessions')
+    .update({ status: 'ended', ended_at: nowIso })
+    .eq('id', input.sessionId)
+    .eq('target_user_id', input.targetUserId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'assisted_support_reproduction_ended',
+    targetType: 'user',
+    targetId: input.targetUserId,
+    reason: 'Ended assisted reproduction session manually',
+    metadata: { assisted_session_id: input.sessionId },
+  });
+
+  revalidatePath(`/platform-admin/users/${input.targetUserId}/experience`);
+  return { success: true };
+}
+
+export async function saveFeatureRolloutRuleAction(input: {
+  key: string;
+  name?: string;
+  description?: string;
+  strategy: FeatureRolloutStrategy;
+  percentage: number;
+  targetGroupIds: string[];
+  testerEmails: string[];
+  reason: string;
+}) {
+  const auth = await requireAuthorizedAdmin(['super_admin']);
+  if ('error' in auth) return { error: auth.error };
+
+  const cleanKey = input.key.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
+  if (cleanKey.length < 2) {
+    return { error: 'Feature flag key must be at least 2 characters.' };
+  }
+
+  if (isForbiddenSecurityFlagKey(cleanKey)) {
+    return {
+      error:
+        'Security Guardrail: Feature rollout flags cannot control or bypass authentication, RBAC, MFA, audit logging, or financial checks.',
+    };
+  }
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    return { error: 'Please enter an operational reason for updating this feature rollout.' };
+  }
+
+  const db = createPrivilegedServerClient();
+  const nowIso = new Date().toISOString();
+
+  const { data: existingRow } = await db
+    .from('platform_settings')
+    .select('value')
+    .eq('key', FEATURE_ROLLOUTS_SETTINGS_KEY)
+    .maybeSingle();
+
+  const currentFlags = mergeStoredFeatureRollouts(existingRow?.value);
+  const existingTarget = currentFlags.find((f) => f.key === cleanKey);
+
+  const sanitized = sanitizeSingleFeatureRollout(
+    cleanKey,
+    {
+      name: input.name,
+      description: input.description,
+      strategy: input.strategy,
+      percentage: input.percentage,
+      targetGroupIds: input.targetGroupIds,
+      testerEmails: input.testerEmails,
+      updatedBy: auth.admin.email,
+      updatedAt: nowIso,
+    },
+    existingTarget || {
+      key: cleanKey,
+      name: input.name?.trim() || cleanKey,
+      description: input.description?.trim() || 'Targeted platform feature rollout.',
+      strategy: input.strategy,
+      percentage: input.percentage,
+      targetGroupIds: input.targetGroupIds,
+      testerEmails: input.testerEmails,
+      updatedBy: auth.admin.email,
+      updatedAt: nowIso,
+    }
+  );
+
+  const nextFlags = existingTarget
+    ? currentFlags.map((f) => (f.key === cleanKey ? sanitized : f))
+    : [...currentFlags, sanitized];
+
+  const { error } = await db.from('platform_settings').upsert(
+    {
+      key: FEATURE_ROLLOUTS_SETTINGS_KEY,
+      value: nextFlags,
+      description: 'Targeted feature rollout rules (non-security UI/product features only).',
+      updated_by: auth.admin.email,
+      updated_at: nowIso,
+    },
+    { onConflict: 'key' }
+  );
+
+  if (error) {
+    if (isTableMissingError(error)) {
+      return {
+        error:
+          'platform_settings table is not migrated yet. Run supabase/migrations/20261208_platform_control_centre.sql first.',
+      };
+    }
+    return { error: error.message };
+  }
+
+  await recordPlatformAdminAuditLog({
+    admin: auth.admin,
+    action: 'feature_rollout_updated',
+    targetType: 'feature_flag',
+    targetId: cleanKey,
+    reason: cleanReason,
+    metadata: {
+      strategy: sanitized.strategy,
+      percentage: sanitized.percentage,
+      target_groups_count: sanitized.targetGroupIds.length,
+      testers_count: sanitized.testerEmails.length,
+    },
+  });
+
+  revalidatePath('/platform-admin');
+  return { success: true, flag: sanitized };
 }

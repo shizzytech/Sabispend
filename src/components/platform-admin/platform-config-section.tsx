@@ -40,6 +40,7 @@ import {
   type SupportSettingsConfig,
 } from '@/lib/platform-config/schema';
 import { MigrationNotice } from '@/components/platform-admin/trust-and-support-sections';
+import { FeatureRolloutManager } from '@/components/platform-admin/feature-rollout-manager';
 import {
   AlertTriangle,
   Headphones,
@@ -50,6 +51,7 @@ import {
   Save,
   Settings2,
   ShieldAlert,
+  Sparkles,
   UserCheck,
   Wrench,
 } from 'lucide-react';
@@ -282,9 +284,9 @@ export function PlatformConfigSection({
         </CardContent>
       </Card>
 
-      {/* Main 5-Domain Tabbed Configuration Manager */}
+      {/* Main 6-Domain Tabbed Configuration Manager */}
       <Tabs defaultValue="account" className="space-y-4">
-        <TabsList className="grid w-full grid-cols-2 md:grid-cols-5 h-auto gap-1">
+        <TabsList className="grid w-full grid-cols-2 md:grid-cols-3 lg:grid-cols-6 h-auto gap-1">
           <TabsTrigger value="account" className="text-xs gap-1.5 py-2">
             <UserCheck className="h-3.5 w-3.5" />
             A. Account
@@ -304,6 +306,10 @@ export function PlatformConfigSection({
           <TabsTrigger value="maintenance" className="text-xs gap-1.5 py-2">
             <Wrench className="h-3.5 w-3.5" />
             E. Maintenance
+          </TabsTrigger>
+          <TabsTrigger value="rollouts" className="text-xs gap-1.5 py-2">
+            <Sparkles className="h-3.5 w-3.5" />
+            F. Feature Rollouts
           </TabsTrigger>
         </TabsList>
 
@@ -1140,6 +1146,16 @@ export function PlatformConfigSection({
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* F. Feature Rollout Manager */}
+        <TabsContent value="rollouts">
+          <FeatureRolloutManager
+            flags={snapshot.featureRollouts}
+            groups={snapshot.groups}
+            users={snapshot.users}
+            adminRole={adminRole}
+          />
         </TabsContent>
       </Tabs>
 

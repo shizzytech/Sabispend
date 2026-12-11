@@ -1,6 +1,10 @@
 import { createPrivilegedServerClient } from '@/lib/supabase/admin';
-import { isTableMissingError } from '@/lib/platform-admin/auth';
+import {
+  isTableMissingError,
+  type PlatformAdminSession,
+} from '@/lib/platform-admin/auth';
 import { maskPhoneNumber } from '@/lib/platform-admin/format';
+import { adminUsers } from '@/lib/platform-admin/service-layer';
 
 export interface PlatformSearchResultItem {
   id: string;
@@ -16,7 +20,8 @@ const UUID_REGEX =
 
 export async function runPlatformGlobalSearch(
   rawQuery: string,
-  allowedCategories?: Array<PlatformSearchResultItem['category']>
+  allowedCategories?: Array<PlatformSearchResultItem['category']>,
+  admin?: PlatformAdminSession
 ): Promise<PlatformSearchResultItem[]> {
   const query = rawQuery.trim();
   if (query.length < 2) return [];
@@ -29,19 +34,13 @@ export async function runPlatformGlobalSearch(
 
   const results: PlatformSearchResultItem[] = [];
 
-  const [usersRes, groupsRes, cyclesRes, claimsRes, payoutsRes, paymentsRes, invitesRes, ticketsRes] =
+  const allowMembers = !allowSet || allowSet.has('member');
+
+  const [usersList, groupsRes, cyclesRes, claimsRes, payoutsRes, paymentsRes, invitesRes, ticketsRes] =
     await Promise.all([
-      isUuid
-        ? db
-            .from('users')
-            .select('id, auth_id, display_name, phone_number, created_at')
-            .or(`id.eq.${query},auth_id.eq.${query}`)
-            .limit(8)
-        : db
-            .from('users')
-            .select('id, auth_id, display_name, phone_number, created_at')
-            .or(`display_name.ilike.%${escaped}%,phone_number.ilike.%${escaped}%`)
-            .limit(8),
+      allowMembers
+        ? adminUsers.search({ query, limit: 8 }, admin ? { admin } : undefined)
+        : Promise.resolve([]),
       isUuid
         ? db
             .from('groups')
@@ -69,11 +68,17 @@ export async function runPlatformGlobalSearch(
         .select('id, group_id, amount, reference, status, created_at')
         .ilike('reference', `%${escaped}%`)
         .limit(6),
-      db
-        .from('rotational_payouts')
-        .select('id, group_id, amount, reference, status, paid_at')
-        .ilike('reference', `%${escaped}%`)
-        .limit(6),
+      isUuid
+        ? db
+            .from('rotational_payouts')
+            .select('id, group_id, amount, reference, status, paid_at')
+            .eq('id', query)
+            .limit(6)
+        : db
+            .from('rotational_payouts')
+            .select('id, group_id, amount, reference, status, paid_at')
+            .ilike('reference', `%${escaped}%`)
+            .limit(6),
       db
         .from('expense_payments')
         .select('id, group_id, amount, reference, payment_date')
@@ -93,13 +98,13 @@ export async function runPlatformGlobalSearch(
         .limit(6),
     ]);
 
-  (usersRes.data || []).forEach((u) => {
+  usersList.forEach((u) => {
     results.push({
       id: `member-${u.id}`,
       category: 'member',
-      title: u.display_name || 'Unnamed Member',
-      subtitle: `${u.phone_number || 'No phone'} • ID: ${u.id.slice(0, 8)}...`,
-      badge: u.auth_id ? 'Registered' : 'Guest',
+      title: u.displayName,
+      subtitle: `${u.maskedPhone || 'No phone'} • ID: ${u.id.slice(0, 8)}...`,
+      badge: u.accountType,
       href: `/platform-admin/users/${u.id}`,
     });
   });
@@ -144,7 +149,7 @@ export async function runPlatformGlobalSearch(
       title: `Payout Ref: ${p.reference || p.id.slice(0, 8)}`,
       subtitle: `₦${Number(p.amount || 0).toLocaleString()} • Rotational Payout`,
       badge: p.status,
-      href: `/platform-admin?section=contributions&q=${encodeURIComponent(p.reference || p.id)}`,
+      href: `/platform-admin?section=contributions&filter=payouts&q=${encodeURIComponent(p.reference || p.id)}`,
     });
   });
 

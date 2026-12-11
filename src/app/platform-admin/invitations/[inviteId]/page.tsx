@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { requirePlatformAdminPageAccess } from '@/lib/platform-admin/page-guard';
-import { fetchInvitationDetail } from '@/lib/platform-admin/invites-ops';
+import { adminInvitations } from '@/lib/platform-admin/service-layer';
 import { ControlCentreShell } from '@/components/platform-admin/control-centre-shell';
 import { InvitationDetailView } from '@/components/platform-admin/invitation-detail-view';
 
@@ -18,7 +18,7 @@ export default async function PlatformAdminInvitationDetailPage({
 
   const { admin } = guard;
   const { inviteId } = await params;
-  const detail = await fetchInvitationDetail(inviteId);
+  const detail = await adminInvitations.getDetail(inviteId, { admin });
   if (!detail) {
     notFound();
   }

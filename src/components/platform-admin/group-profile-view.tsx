@@ -42,6 +42,10 @@ import {
   manageGroupGovernanceAction,
 } from '@/app/platform-admin/actions';
 import {
+  SAFE_ACTION_SPECS,
+  SafeSensitiveActionModal,
+} from '@/components/platform-admin/safe-action-centre';
+import {
   Activity,
   ArrowLeft,
   CalendarClock,
@@ -83,9 +87,13 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
   const router = useRouter();
   const { toast } = useToast();
   const canGovern =
-    adminRole === 'super_admin' || adminRole === 'support' || adminRole === 'finance_ops';
+    adminRole === 'super_admin' ||
+    adminRole === 'platform_admin' ||
+    adminRole === 'support' ||
+    adminRole === 'finance_ops';
 
   const [actionOpen, setActionOpen] = React.useState(false);
+  const [safeSuspendOpen, setSafeSuspendOpen] = React.useState(false);
   const [actionMode, setActionMode] = React.useState<GroupActionMode>('investigate_complaint');
   const [actionSubject, setActionSubject] = React.useState('');
   const [actionReason, setActionReason] = React.useState('');
@@ -156,10 +164,20 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
             </Link>
           </Button>
           {canGovern && (
-            <Button size="sm" onClick={() => openActionModal('investigate_complaint')}>
-              <ShieldAlert className="mr-1.5 h-4 w-4" />
-              Group Actions
-            </Button>
+            <>
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => setSafeSuspendOpen(true)}
+              >
+                <ShieldAlert className="mr-1.5 h-4 w-4" />
+                Safe Suspend
+              </Button>
+              <Button size="sm" onClick={() => openActionModal('investigate_complaint')}>
+                <ShieldAlert className="mr-1.5 h-4 w-4" />
+                Group Actions
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -838,6 +856,27 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <SafeSensitiveActionModal
+        open={safeSuspendOpen}
+        onOpenChange={setSafeSuspendOpen}
+        adminRole={adminRole}
+        spec={SAFE_ACTION_SPECS.suspend_group}
+        targetLabel={group.overview.name}
+        onExecute={async (fullReason) => {
+          const res = await manageGroupGovernanceAction({
+            groupId: group.overview.id,
+            mode: 'suspend',
+            reason: fullReason,
+          });
+          if (res?.error) return { error: res.error };
+          toast({ title: 'Group suspended safely' });
+          router.refresh();
+          return {
+            summary: `Group "${group.overview.name}" has been suspended. Historical ledger records remain intact and the action was recorded in platform_admin_audit_logs.`,
+          };
+        }}
+      />
     </div>
   );
 }

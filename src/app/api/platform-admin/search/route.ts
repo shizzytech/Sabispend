@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
 
   const q = request.nextUrl.searchParams.get('q') || '';
   const allowedCategories = getAllowedSearchCategories(session.admin.role);
-  const results = await runPlatformGlobalSearch(q, allowedCategories);
+  const results = await runPlatformGlobalSearch(q, allowedCategories, session.admin);
 
   return NextResponse.json(
     { results },

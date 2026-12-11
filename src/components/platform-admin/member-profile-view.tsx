@@ -52,6 +52,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Copy,
+  Eye,
   Headphones,
   KeyRound,
   Landmark,
@@ -96,6 +97,10 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
   const canAssist = adminRole === 'super_admin' || adminRole === 'support';
 
   const [assistOpen, setAssistOpen] = React.useState(false);
+  const [journeyFilter, setJourneyFilter] = React.useState<
+    'all' | 'account' | 'group' | 'financial' | 'security' | 'support'
+  >('all');
+  const [journeyChronological, setJourneyChronological] = React.useState(true);
   const [selectedAssist, setSelectedAssist] = React.useState<AssistActionId>('send_recovery_instructions');
   const [assistReason, setAssistReason] = React.useState('');
   const [assistBusy, setAssistBusy] = React.useState(false);
@@ -282,14 +287,20 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
               </div>
             </div>
 
-            {canAssist && (
-              <div className="flex flex-wrap gap-2 flex-shrink-0">
+            <div className="flex flex-wrap gap-2 flex-shrink-0">
+              <Button asChild variant="outline">
+                <Link href={`/platform-admin/users/${member.overview.id}/experience`}>
+                  <Eye className="mr-2 h-4 w-4" />
+                  Investigate User Experience
+                </Link>
+              </Button>
+              {canAssist && (
                 <Button onClick={() => openAssistModal('send_recovery_instructions')}>
                   <LifeBuoy className="mr-2 h-4 w-4" />
                   Assist Member
                 </Button>
-              </div>
-            )}
+              )}
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -298,6 +309,9 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
       <Tabs defaultValue="overview" className="space-y-4">
         <TabsList className="flex flex-wrap h-auto gap-1 justify-start">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="journey">
+            Journey Timeline ({member.journeyTimeline.length})
+          </TabsTrigger>
           <TabsTrigger value="groups">Groups ({member.groups.length})</TabsTrigger>
           <TabsTrigger value="financial">Financial Activity</TabsTrigger>
           <TabsTrigger value="security">Account Security</TabsTrigger>
@@ -1078,6 +1092,102 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
                   )}
                 </TableBody>
               </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Tab 6: Member Journey Timeline */}
+        <TabsContent value="journey">
+          <Card>
+            <CardHeader>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <UserCheck className="h-5 w-5 text-primary" />
+                    Member Journey Timeline
+                  </CardTitle>
+                  <CardDescription>
+                    Complete chronological history from signup and group invitations through contributions, payouts, recovery credentials, and device sessions.
+                  </CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs"
+                  onClick={() => setJourneyChronological((v) => !v)}
+                >
+                  {journeyChronological ? 'Order: Oldest → Newest' : 'Order: Newest → Oldest'}
+                </Button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-2">
+                {(
+                  [
+                    { id: 'all', label: 'All Events' },
+                    { id: 'account', label: 'Account' },
+                    { id: 'group', label: 'Groups & Invites' },
+                    { id: 'financial', label: 'Contributions & Payouts' },
+                    { id: 'security', label: 'Recovery & Sessions' },
+                    { id: 'support', label: 'Support & Admin' },
+                  ] as const
+                ).map((tab) => (
+                  <Button
+                    key={tab.id}
+                    type="button"
+                    size="sm"
+                    variant={journeyFilter === tab.id ? 'default' : 'outline'}
+                    className="h-7 text-xs"
+                    onClick={() => setJourneyFilter(tab.id)}
+                  >
+                    {tab.label}
+                  </Button>
+                ))}
+              </div>
+            </CardHeader>
+            <CardContent>
+              {(() => {
+                const filtered = member.journeyTimeline.filter(
+                  (ev) => journeyFilter === 'all' || ev.category === journeyFilter
+                );
+                const ordered = journeyChronological ? [...filtered].reverse() : filtered;
+
+                if (ordered.length === 0) {
+                  return (
+                    <p className="text-sm text-muted-foreground py-6 text-center">
+                      No journey events match the selected filter.
+                    </p>
+                  );
+                }
+
+                return (
+                  <ol className="relative border-l border-border ml-3 space-y-4 pl-6">
+                    {ordered.map((ev) => (
+                      <li key={ev.id} className="relative">
+                        <span className="absolute -left-[31px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary ring-4 ring-background" />
+                        <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border p-3 bg-muted/20">
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-mono font-semibold text-primary">
+                                {formatAdminDate(ev.timestamp)}
+                              </span>
+                              <span className="text-sm font-semibold capitalize">
+                                {ev.title}
+                              </span>
+                            </div>
+                            <p className="text-xs text-muted-foreground">{ev.detail}</p>
+                            <p className="text-[10px] text-muted-foreground">
+                              {formatAdminDateTime(ev.timestamp)}
+                            </p>
+                          </div>
+                          <Badge variant="outline" className="text-[10px] capitalize shrink-0">
+                            {ev.badge}
+                          </Badge>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                );
+              })()}
             </CardContent>
           </Card>
         </TabsContent>

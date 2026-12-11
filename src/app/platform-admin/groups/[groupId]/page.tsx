@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { requirePlatformAdminPageAccess } from '@/lib/platform-admin/page-guard';
-import { fetchPlatformGroupDetail } from '@/lib/platform-admin/group-detail';
+import { adminGroups } from '@/lib/platform-admin/service-layer';
 import { ControlCentreShell } from '@/components/platform-admin/control-centre-shell';
 import { GroupProfileView } from '@/components/platform-admin/group-profile-view';
 
@@ -18,7 +18,7 @@ export default async function PlatformAdminGroupPage({
 
   const { admin } = guard;
   const { groupId } = await params;
-  const group = await fetchPlatformGroupDetail(groupId);
+  const group = await adminGroups.getProfile(groupId, { admin });
   if (!group) {
     notFound();
   }

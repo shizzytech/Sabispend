@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { requirePlatformAdminPageAccess } from '@/lib/platform-admin/page-guard';
-import { fetchDisputeInvestigationDetail } from '@/lib/platform-admin/disputes-ops';
+import { adminFinancial } from '@/lib/platform-admin/service-layer';
 import { ControlCentreShell } from '@/components/platform-admin/control-centre-shell';
 import { DisputeInvestigationView } from '@/components/platform-admin/dispute-investigation-view';
 
@@ -22,7 +22,7 @@ export default async function PlatformAdminDisputeDetailPage({
     notFound();
   }
 
-  const detail = await fetchDisputeInvestigationDetail(kind, id);
+  const detail = await adminFinancial.getDisputeInvestigation(kind, id, { admin });
   if (!detail) {
     notFound();
   }

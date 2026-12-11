@@ -2,6 +2,15 @@ import { createPrivilegedServerClient } from '@/lib/supabase/admin';
 import { isTableMissingError } from '@/lib/platform-admin/auth';
 import { maskPhoneNumber } from '@/lib/platform-admin/format';
 
+export interface MemberJourneyEvent {
+  id: string;
+  category: 'account' | 'group' | 'financial' | 'security' | 'support';
+  title: string;
+  detail: string;
+  badge: string;
+  timestamp: string;
+}
+
 export interface PlatformMemberDetail {
   overview: {
     id: string;
@@ -162,6 +171,7 @@ export interface PlatformMemberDetail {
       status: string;
     }>;
   };
+  journeyTimeline: MemberJourneyEvent[];
 }
 
 export async function fetchPlatformMemberDetail(
@@ -217,6 +227,8 @@ export async function fetchPlatformMemberDetail(
     ticketsRes,
     adminLogsRes,
     modStateRes,
+    directInvitesRes,
+    allSessionsRes,
   ] = await Promise.all([
     db
       .from('group_members')
@@ -306,6 +318,18 @@ export async function fetchPlatformMemberDetail(
       .select('account_status, duplicate_flagged, status_reason')
       .eq('user_id', userId)
       .maybeSingle(),
+    db
+      .from('invites')
+      .select('id, token, group_id, group_name, invite_type, status, created_at')
+      .eq('target_user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(30),
+    db
+      .from('guest_sessions')
+      .select('id, device_label, recovery_source, revoked_at, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(30),
   ]);
 
   const groupRows = (membershipsRes.data || [])
@@ -317,7 +341,7 @@ export async function fetchPlatformMemberDetail(
         owner_id?: string | null;
       } | null;
       if (!g || Array.isArray(g)) return null;
-      return {
+  return {
         groupId: g.id,
         name: g.name,
         groupKind: g.group_kind || 'shared_expense',
@@ -477,6 +501,173 @@ export async function fetchPlatformMemberDetail(
       })
     : [];
 
+  const journeyTimeline: MemberJourneyEvent[] = [
+    {
+      id: `join-app-${userRow.id}`,
+      category: 'account',
+      title: 'Joined SabiSpend',
+      detail: `Created ${userRow.auth_id ? 'Registered' : 'Guest'} member profile`,
+      badge: userRow.auth_id ? 'Registered' : 'Guest',
+      timestamp: userRow.created_at,
+    },
+  ];
+
+  (directInvitesRes.data || []).forEach((inv) => {
+    const gName = inv.group_name || groupNameMap.get(inv.group_id) || 'Group';
+    const verb =
+      inv.status === 'accepted'
+        ? `Accepted ${gName} invitation`
+        : inv.status === 'declined'
+          ? `Declined ${gName} invitation`
+          : `Invited to ${gName}`;
+    journeyTimeline.push({
+      id: `inv-${inv.id}`,
+      category: 'group',
+      title: verb,
+      detail: `Token ${inv.token} (${inv.invite_type})`,
+      badge: inv.status,
+      timestamp: inv.created_at,
+    });
+  });
+
+  groupRows.forEach((g) => {
+    if (!g.joinedAt) return;
+    journeyTimeline.push({
+      id: `grp-join-${g.groupId}`,
+      category: 'group',
+      title: `Joined ${g.name}`,
+      detail: `Role: ${g.role} • ${g.groupKind}`,
+      badge: g.role,
+      timestamp: g.joinedAt,
+    });
+  });
+
+  // Identify chronological first contribution submission cleanly
+  const chronologicalSubmissions = [
+    ...claims.map((c) => ({
+      id: `claim-${c.id}`,
+      amount: Number(c.amount || 0),
+      groupName: groupNameMap.get(c.group_id) || 'Group',
+      status: c.status,
+      timestamp: c.created_at,
+    })),
+    ...(savingsContribsRes.data || []).map((s) => ({
+      id: `sav-${s.id}`,
+      amount: Number(s.amount || 0),
+      groupName: groupNameMap.get(s.group_id) || 'Savings',
+      status: s.status,
+      timestamp: s.submitted_at,
+    })),
+  ].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+  chronologicalSubmissions.forEach((sub, idx) => {
+    journeyTimeline.push({
+      id: `sub-${sub.id}`,
+      category: 'financial',
+      title: idx === 0 ? 'First contribution submitted' : 'Contribution submitted',
+      detail: `₦${sub.amount.toLocaleString()} for ${sub.groupName}`,
+      badge: sub.status,
+      timestamp: sub.timestamp,
+    });
+  });
+
+  rotContribs
+    .filter((rc) => (rc.status === 'confirmed' || rc.status === 'paid') && rc.paid_at)
+    .forEach((rc) => {
+      journeyTimeline.push({
+        id: `conf-rot-${rc.id}`,
+        category: 'financial',
+        title: 'Contribution confirmed',
+        detail: `₦${Number(rc.amount_paid || 0).toLocaleString()} in ${groupNameMap.get(rc.group_id) || 'Group'}`,
+        badge: 'Confirmed',
+        timestamp: rc.paid_at as string,
+      });
+    });
+
+  payouts.forEach((p) => {
+    if (!p.paid_at) return;
+    journeyTimeline.push({
+      id: `payout-${p.id}`,
+      category: 'financial',
+      title: `Payout ${p.status}`,
+      detail: `₦${Number(p.amount || 0).toLocaleString()} from ${groupNameMap.get(p.group_id) || 'Group'}`,
+      badge: p.status,
+      timestamp: p.paid_at,
+    });
+  });
+
+  (recoveryCredsRes.data || []).forEach((cred) => {
+    journeyTimeline.push({
+      id: `cred-gen-${cred.id}`,
+      category: 'security',
+      title: 'Account recovery link generated',
+      detail: `Credential prefix ${cred.token_prefix}••••`,
+      badge: 'Recovery',
+      timestamp: cred.created_at,
+    });
+    if (cred.revoked_at) {
+      journeyTimeline.push({
+        id: `cred-rev-${cred.id}`,
+        category: 'security',
+        title: 'Account recovery credential revoked',
+        detail: `Credential prefix ${cred.token_prefix}•••• deactivated`,
+        badge: 'Revoked',
+        timestamp: cred.revoked_at,
+      });
+    }
+  });
+
+  (allSessionsRes.data || []).forEach((sess) => {
+    journeyTimeline.push({
+      id: `sess-${sess.id}`,
+      category: 'security',
+      title: 'New device session created',
+      detail: `${sess.device_label || 'Browser Session'} (${sess.recovery_source || 'invite'})`,
+      badge: sess.revoked_at ? 'Revoked' : 'Session',
+      timestamp: sess.created_at,
+    });
+  });
+
+  (securityLogsRes.data || []).forEach((ev) => {
+    if (ev.event_type === 'recovery_credential_generated') return;
+    journeyTimeline.push({
+      id: `sec-${ev.id}`,
+      category: 'security',
+      title: ev.event_type.replace(/_/g, ' '),
+      detail: 'Recorded security event',
+      badge: 'Security',
+      timestamp: ev.created_at,
+    });
+  });
+
+  if (ticketsReady) {
+    (ticketsRes.data || []).forEach((t) => {
+      journeyTimeline.push({
+        id: `tkt-${t.id}`,
+        category: 'support',
+        title: `Support ticket ${t.ticket_number} opened`,
+        detail: `${t.subject} (${t.priority})`,
+        badge: t.status,
+        timestamp: t.created_at,
+      });
+    });
+  }
+
+  filteredAdminLogs.forEach((a) => {
+    journeyTimeline.push({
+      id: `adm-${a.id}`,
+      category: 'support',
+      title: `Admin: ${a.action.replace(/_/g, ' ')}`,
+      detail: `${a.admin_email}${a.reason ? ` — ${a.reason}` : ''}`,
+      badge: a.admin_role,
+      timestamp: a.created_at,
+    });
+  });
+
+  journeyTimeline.sort(
+    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+  );
+
   return {
     overview: {
       id: userRow.id,
@@ -550,7 +741,7 @@ export async function fetchPlatformMemberDetail(
           date?: string | null;
           group_id?: string | null;
         } | null;
-        return {
+  return {
           id: s.id,
           groupName: (exp?.group_id && groupNameMap.get(exp.group_id)) || 'Shared Group',
           title: exp?.title || exp?.description || 'Shared Expense',
@@ -695,5 +886,6 @@ export async function fetchPlatformMemberDetail(
         status: inv.status,
       })),
     },
+    journeyTimeline,
   };
 }

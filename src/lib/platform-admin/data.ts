@@ -29,6 +29,19 @@ import {
   fetchSystemHealthDiagnostics,
   type SystemHealthDiagnosticsData,
 } from '@/lib/platform-admin/system-health-ops';
+import {
+  buildPlatformActivityMap,
+  type PlatformActivityMapData,
+} from '@/lib/platform-admin/activity-map';
+import {
+  FEATURE_ROLLOUTS_SETTINGS_KEY,
+  mergeStoredFeatureRollouts,
+  type FeatureRolloutFlag,
+} from '@/lib/platform-config/rollouts';
+import {
+  PENDING_SUPER_ADMIN_REQUESTS_KEY,
+  type PendingSuperAdminRequest,
+} from '@/lib/platform-admin/boundaries';
 
 export type ControlCentreSection =
   | 'overview'
@@ -310,8 +323,10 @@ export interface PlatformControlCentreSnapshot {
     }>;
   };
   platformConfig: PlatformConfigSnapshot;
+  featureRollouts: FeatureRolloutFlag[];
   notificationsOps: NotificationsDashboardData;
   systemHealthOps: SystemHealthDiagnosticsData;
+  activityMap: PlatformActivityMapData;
   auditLogs: {
     adminAuditReady: boolean;
     adminLogs: Array<{
@@ -351,6 +366,7 @@ export interface PlatformControlCentreSnapshot {
       last_aal: string | null;
       created_at: string;
     }>;
+    pendingSuperAdminRequests: PendingSuperAdminRequest[];
   };
   health: {
     dbConnected: boolean;
@@ -703,6 +719,75 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
       description: 'Click to inspect member complaints and support requests.',
       count: openSupportTicketsCount,
       href: '/platform-admin?section=support',
+    });
+  }
+
+  // Overdue Support Tickets (exceeding priority SLA window)
+  const overdueTickets = supportTicketsRaw.filter((t) => {
+    if (t.status === 'resolved' || t.status === 'closed') return false;
+    const ageHours = (Date.now() - new Date(t.created_at).getTime()) / 3600000;
+    const prio = (t.priority || 'medium').toLowerCase();
+    const slaHours =
+      prio === 'urgent' ? 2 : prio === 'high' ? 8 : prio === 'low' ? 72 : 24;
+    return ageHours > slaHours;
+  });
+  if (overdueTickets.length > 0) {
+    alerts.push({
+      id: 'alert-overdue-support',
+      severity: 'critical',
+      title: `${overdueTickets.length} overdue support ticket(s) past target SLA`,
+      description: 'High/urgent or aging support requests require immediate triage.',
+      count: overdueTickets.length,
+      href: '/platform-admin?section=support',
+    });
+  }
+
+  // Suspicious / High-Failure Invitation Activity
+  const declinedInvitesCount = invitesRaw.filter((i) => i.status === 'declined').length;
+  const failedInvitesByGroup = new Map<string, number>();
+  invitesRaw.forEach((inv) => {
+    const isFailed =
+      inv.status === 'declined' ||
+      inv.status === 'revoked' ||
+      (inv.status === 'active' && inv.expires_at && inv.expires_at < nowIso);
+    if (isFailed) {
+      failedInvitesByGroup.set(
+        inv.group_id,
+        (failedInvitesByGroup.get(inv.group_id) || 0) + 1
+      );
+    }
+  });
+  const suspiciousInviteGroupsCount = Array.from(failedInvitesByGroup.values()).filter(
+    (cnt) => cnt >= 3
+  ).length;
+  if (declinedInvitesCount > 0 || suspiciousInviteGroupsCount > 0) {
+    alerts.push({
+      id: 'alert-suspicious-invites',
+      severity: suspiciousInviteGroupsCount > 0 ? 'critical' : 'warning',
+      title: `${declinedInvitesCount + suspiciousInviteGroupsCount} suspicious or declined invitation signal(s)`,
+      description:
+        suspiciousInviteGroupsCount > 0
+          ? `${suspiciousInviteGroupsCount} group(s) with repeated failed/expired invite churn and ${declinedInvitesCount} declined invite(s).`
+          : `${declinedInvitesCount} declined invitation(s) flagged for review.`,
+      count: declinedInvitesCount + suspiciousInviteGroupsCount,
+      href: '/platform-admin?section=invitations&filter=failed',
+    });
+  }
+
+  // Failed Payment Verifications
+  const failedClaims = claimsRaw.filter(
+    (c) => c.status === 'rejected' || c.status === 'failed'
+  );
+  if (failedClaims.length > 0) {
+    alerts.push({
+      id: 'alert-failed-payments',
+      severity: 'critical',
+      title: `${failedClaims.length} failed / rejected payment verification(s)`,
+      description: `₦${failedClaims
+        .reduce((sum, c) => sum + Number(c.amount || 0), 0)
+        .toLocaleString()} in member payment claims rejected or failed verification.`,
+      count: failedClaims.length,
+      href: '/platform-admin?section=contributions&filter=failed',
     });
   }
 
@@ -1170,8 +1255,23 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
       items: platformSettingsRaw,
     },
     platformConfig,
+    featureRollouts: mergeStoredFeatureRollouts(
+      platformSettingsRaw.find((s) => s.key === FEATURE_ROLLOUTS_SETTINGS_KEY)?.value
+    ),
     notificationsOps,
     systemHealthOps,
+    activityMap: buildPlatformActivityMap({
+      windowDays: 14,
+      users: usersRaw,
+      groups: groupsRaw,
+      claims: claimsRaw,
+      savingsContribs: savingsContribsRaw,
+      expensePayments: expensePaymentsRaw,
+      payouts: payoutsRaw,
+      withdrawals: savingsWithdrawalsRaw,
+      supportTickets: supportTicketsRaw,
+      securityLogs: securityLogsRaw,
+    }),
     auditLogs: {
       adminAuditReady,
       adminLogs: adminAuditRaw,
@@ -1206,6 +1306,12 @@ export async function fetchPlatformControlCentreSnapshot(): Promise<PlatformCont
         last_aal: ((row as { last_aal?: string | null }).last_aal) ?? null,
         created_at: row.created_at as string,
       })),
+      pendingSuperAdminRequests: Array.isArray(
+        platformSettingsRaw.find((s) => s.key === PENDING_SUPER_ADMIN_REQUESTS_KEY)?.value
+      )
+        ? (platformSettingsRaw.find((s) => s.key === PENDING_SUPER_ADMIN_REQUESTS_KEY)!
+            .value as PendingSuperAdminRequest[])
+        : [],
     },
     health: {
       dbConnected: !usersRes.error,

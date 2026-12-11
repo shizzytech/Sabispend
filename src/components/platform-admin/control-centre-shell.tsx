@@ -373,11 +373,15 @@ export function ControlCentreShell({
                 onFocus={() => {
                   if (searchQuery.trim().length >= 2) setSearchOpen(true);
                 }}
-                placeholder="Search member name, phone, group ID, cycle ID, transaction ref, or ticket (Ctrl+K)..."
+                placeholder="Search member, phone, group, transaction, payout, invite, or ticket..."
                 className="pl-9 pr-16 h-9 bg-muted/40"
               />
-              {searching && (
+              {searching ? (
                 <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+              ) : (
+                <kbd className="hidden sm:inline-flex absolute right-2.5 top-1/2 -translate-y-1/2 items-center rounded border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                  Ctrl+K
+                </kbd>
               )}
 
               {searchOpen && searchQuery.trim().length >= 2 && (
@@ -434,8 +438,17 @@ export function ControlCentreShell({
           </div>
 
           <div className="hidden sm:flex items-center gap-2 flex-shrink-0">
-            <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-              Platform Ops: {adminRole}
+            <div className="text-right leading-tight">
+              <p className="text-xs font-semibold truncate max-w-[160px]">{adminName}</p>
+              <p className="text-[10px] text-muted-foreground">
+                {PLATFORM_ADMIN_ROLE_META[adminRole]?.shortLabel || adminRole}
+              </p>
+            </div>
+            <Badge
+              variant="outline"
+              className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px]"
+            >
+              {mfaVerified ? 'MFA AAL2' : (aal || 'AAL1').toUpperCase()}
             </Badge>
           </div>
         </header>

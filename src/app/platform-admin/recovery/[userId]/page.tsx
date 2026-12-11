@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { requirePlatformAdminPageAccess } from '@/lib/platform-admin/page-guard';
-import { fetchIdentityRecoveryInvestigation } from '@/lib/platform-admin/identity-recovery';
+import { adminRecovery } from '@/lib/platform-admin/service-layer';
 import { ControlCentreShell } from '@/components/platform-admin/control-centre-shell';
 import { IdentityInvestigationView } from '@/components/platform-admin/identity-investigation-view';
 
@@ -18,7 +18,7 @@ export default async function PlatformAdminRecoveryInvestigationPage({
 
   const { admin } = guard;
   const { userId } = await params;
-  const detail = await fetchIdentityRecoveryInvestigation(userId);
+  const detail = await adminRecovery.getInvestigation(userId, { admin });
   if (!detail) {
     notFound();
   }

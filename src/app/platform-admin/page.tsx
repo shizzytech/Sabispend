@@ -61,9 +61,28 @@ export default async function PlatformAdminPage({
     >
       {activeSection === 'overview' ? (
         <OverviewDashboard
+          adminName={admin.displayName}
           overview={snapshot.overview}
           alerts={snapshot.alerts}
           recentActivity={snapshot.recentActivity}
+          activityMap={snapshot.activityMap}
+          adminRole={admin.role}
+          recoveryAlertCount={
+            snapshot.recovery.duplicatePhoneClusters.length +
+            snapshot.recovery.credentials.filter(
+              (r) => r.failed_attempts > 0 || Boolean(r.revoked_at)
+            ).length
+          }
+          safeActionTargets={{
+            groups: snapshot.groups.slice(0, 50).map((g) => ({ id: g.id, name: g.name })),
+            users: snapshot.users
+              .slice(0, 50)
+              .map((u) => ({ id: u.id, display_name: u.display_name })),
+            activeInvites: snapshot.invitesOps.items
+              .filter((i) => i.effectiveStatus === 'pending')
+              .slice(0, 40)
+              .map((i) => ({ id: i.id, token: i.token, groupName: i.groupName })),
+          }}
         />
       ) : (
         <OperationalSections
