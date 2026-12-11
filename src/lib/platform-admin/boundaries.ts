@@ -42,7 +42,8 @@ export const PLATFORM_BOUNDARY_POLICIES: PlatformBoundaryPolicy[] = [
     operation: 'Inspect transaction history',
     recommendedPolicy: 'Permitted with appropriate role',
     level: 'role_gated',
-    enforcedControl: 'Contributions & Payouts restricted to super_admin, finance_ops, auditor',
+    enforcedControl:
+      'Restricted to super_admin, finance_ops, and auditor across Contributions Monitor, Member & Group Financial tabs; private expense notes masked unless under active ticket/dispute',
   },
   {
     operation: 'View full bank account numbers',

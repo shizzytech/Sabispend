@@ -162,11 +162,11 @@ export const adminUsers = {
   },
 
   async getProfile(userId: string, context?: AdminServiceContext) {
-    await authorizeAdminServiceCall({
+    const admin = await authorizeAdminServiceCall({
       requiredSection: 'users',
       context,
     });
-    return fetchPlatformMemberDetail(userId);
+    return fetchPlatformMemberDetail(userId, { viewerRole: admin.role });
   },
 
   async investigateExperience(userId: string, context?: AdminServiceContext) {
@@ -183,11 +183,11 @@ export const adminUsers = {
 
 export const adminGroups = {
   async getProfile(groupId: string, context?: AdminServiceContext) {
-    await authorizeAdminServiceCall({
+    const admin = await authorizeAdminServiceCall({
       requiredSection: 'groups',
       context,
     });
-    return fetchPlatformGroupDetail(groupId);
+    return fetchPlatformGroupDetail(groupId, { viewerRole: admin.role });
   },
 };
 

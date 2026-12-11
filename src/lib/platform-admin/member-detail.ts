@@ -1,6 +1,10 @@
 import { createPrivilegedServerClient } from '@/lib/supabase/admin';
 import { isTableMissingError } from '@/lib/platform-admin/auth';
 import { maskPhoneNumber } from '@/lib/platform-admin/format';
+import {
+  canAccessFinancialInvestigation,
+  type PlatformAdminRole,
+} from '@/lib/platform-admin/rbac';
 
 export interface MemberJourneyEvent {
   id: string;
@@ -42,6 +46,11 @@ export interface PlatformMemberDetail {
     joinedAt: string | null;
   }>;
   financialActivity: {
+    accessPolicy: {
+      canInspectTransactions: boolean;
+      memberPrivacyMasked: boolean;
+      restrictionReason: string | null;
+    };
     summary: {
       confirmedContributions: number;
       submittedClaimsPending: number;
@@ -175,8 +184,12 @@ export interface PlatformMemberDetail {
 }
 
 export async function fetchPlatformMemberDetail(
-  userId: string
+  userId: string,
+  options?: { viewerRole?: PlatformAdminRole }
 ): Promise<PlatformMemberDetail | null> {
+  const canInspectTransactions = options?.viewerRole
+    ? canAccessFinancialInvestigation(options.viewerRole)
+    : false;
   const db = createPrivilegedServerClient();
 
   const { data: userRow, error: userErr } = await db
@@ -493,6 +506,19 @@ export async function fetchPlatformMemberDetail(
       .reduce((sum, c) => sum + Number(c.amount || 0), 0);
 
   const ticketsReady = !isTableMissingError(ticketsRes.error);
+  const hasActiveOperationalIssue =
+    (ticketsReady &&
+      (ticketsRes.data || []).some(
+        (t) => t.status !== 'resolved' && t.status !== 'closed'
+      )) ||
+    defaults.some((d) => d.status !== 'resolved') ||
+    claims.some((c) => c.status === 'rejected');
+  const memberPrivacyMasked = !canInspectTransactions || !hasActiveOperationalIssue;
+  const restrictionReason = !canInspectTransactions
+    ? 'Transaction history is restricted to Super Admin, Finance Ops, and Read-Only Auditor roles.'
+    : !hasActiveOperationalIssue
+      ? 'Private member-to-member shared expense notes remain masked because there is no open support ticket or unresolved financial dispute.'
+      : null;
   const adminLogsReady = !isTableMissingError(adminLogsRes.error);
   const filteredAdminLogs = adminLogsReady
     ? (adminLogsRes.data || []).filter((log) => {
@@ -560,41 +586,43 @@ export async function fetchPlatformMemberDetail(
     })),
   ].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
-  chronologicalSubmissions.forEach((sub, idx) => {
-    journeyTimeline.push({
-      id: `sub-${sub.id}`,
-      category: 'financial',
-      title: idx === 0 ? 'First contribution submitted' : 'Contribution submitted',
-      detail: `₦${sub.amount.toLocaleString()} for ${sub.groupName}`,
-      badge: sub.status,
-      timestamp: sub.timestamp,
-    });
-  });
-
-  rotContribs
-    .filter((rc) => (rc.status === 'confirmed' || rc.status === 'paid') && rc.paid_at)
-    .forEach((rc) => {
+  if (canInspectTransactions) {
+    chronologicalSubmissions.forEach((sub, idx) => {
       journeyTimeline.push({
-        id: `conf-rot-${rc.id}`,
+        id: `sub-${sub.id}`,
         category: 'financial',
-        title: 'Contribution confirmed',
-        detail: `₦${Number(rc.amount_paid || 0).toLocaleString()} in ${groupNameMap.get(rc.group_id) || 'Group'}`,
-        badge: 'Confirmed',
-        timestamp: rc.paid_at as string,
+        title: idx === 0 ? 'First contribution submitted' : 'Contribution submitted',
+        detail: `₦${sub.amount.toLocaleString()} for ${sub.groupName}`,
+        badge: sub.status,
+        timestamp: sub.timestamp,
       });
     });
 
-  payouts.forEach((p) => {
-    if (!p.paid_at) return;
-    journeyTimeline.push({
-      id: `payout-${p.id}`,
-      category: 'financial',
-      title: `Payout ${p.status}`,
-      detail: `₦${Number(p.amount || 0).toLocaleString()} from ${groupNameMap.get(p.group_id) || 'Group'}`,
-      badge: p.status,
-      timestamp: p.paid_at,
+    rotContribs
+      .filter((rc) => (rc.status === 'confirmed' || rc.status === 'paid') && rc.paid_at)
+      .forEach((rc) => {
+        journeyTimeline.push({
+          id: `conf-rot-${rc.id}`,
+          category: 'financial',
+          title: 'Contribution confirmed',
+          detail: `₦${Number(rc.amount_paid || 0).toLocaleString()} in ${groupNameMap.get(rc.group_id) || 'Group'}`,
+          badge: 'Confirmed',
+          timestamp: rc.paid_at as string,
+        });
+      });
+
+    payouts.forEach((p) => {
+      if (!p.paid_at) return;
+      journeyTimeline.push({
+        id: `payout-${p.id}`,
+        category: 'financial',
+        title: `Payout ${p.status}`,
+        detail: `₦${Number(p.amount || 0).toLocaleString()} from ${groupNameMap.get(p.group_id) || 'Group'}`,
+        badge: p.status,
+        timestamp: p.paid_at,
+      });
     });
-  });
+  }
 
   (recoveryCredsRes.data || []).forEach((cred) => {
     journeyTimeline.push({
@@ -707,112 +735,129 @@ export async function fetchPlatformMemberDetail(
       joinedAt: g.joinedAt,
     })),
     financialActivity: {
+      accessPolicy: {
+        canInspectTransactions,
+        memberPrivacyMasked,
+        restrictionReason,
+      },
       summary: {
-        confirmedContributions,
-        submittedClaimsPending,
-        payoutsReceived,
-        outstandingObligations,
+        confirmedContributions: canInspectTransactions ? confirmedContributions : 0,
+        submittedClaimsPending: canInspectTransactions ? submittedClaimsPending : 0,
+        payoutsReceived: canInspectTransactions ? payoutsReceived : 0,
+        outstandingObligations: canInspectTransactions ? outstandingObligations : 0,
         disputedAmount,
       },
-      contributionPayments: [
-        ...rotContribs.map((c) => ({
-          id: c.id,
-          groupName: groupNameMap.get(c.group_id) || 'Group',
-          source: 'Rotational' as const,
-          amountDue: Number(c.amount_due || 0),
-          amountPaid: Number(c.amount_paid || 0),
-          status: c.status,
-          date: c.paid_at,
-        })),
-        ...savContribs.map((s) => ({
-          id: s.id,
-          groupName: groupNameMap.get(s.group_id) || 'Group',
-          source: 'Savings' as const,
-          amountDue: Number(s.amount || 0),
-          amountPaid: s.status === 'verified' ? Number(s.amount || 0) : 0,
-          status: s.status,
-          date: s.submitted_at,
-        })),
-      ],
-      sharedExpenses: splits.map((s) => {
-        const exp = s.expenses as unknown as {
-          title?: string | null;
-          description?: string | null;
-          date?: string | null;
-          group_id?: string | null;
-        } | null;
-  return {
-          id: s.id,
-          groupName: (exp?.group_id && groupNameMap.get(exp.group_id)) || 'Shared Group',
-          title: exp?.title || exp?.description || 'Shared Expense',
-          shareAmount: Number(s.amount || 0),
-          amountPaid: Number(s.amount_paid || 0),
-          isPaid: Boolean(s.is_paid),
-          date: s.paid_at || exp?.date || null,
-        };
-      }),
-      paymentConfirmations: [
-        ...claims.map((c) => ({
-          id: c.id,
-          groupName: groupNameMap.get(c.group_id) || 'Group',
-          amount: Number(c.amount || 0),
-          method: c.payment_method,
-          reference: c.reference,
-          status: c.status,
-          createdAt: c.created_at,
-        })),
-        ...expPayments.map((p) => ({
-          id: p.id,
-          groupName: groupNameMap.get(p.group_id) || 'Shared Group',
-          amount: Number(p.amount || 0),
-          method: p.payment_method,
-          reference: p.reference,
-          status: 'paid',
-          createdAt: p.created_at,
-        })),
-      ],
-      payoutRecords: [
-        ...payouts.map((p) => ({
-          id: p.id,
-          groupName: groupNameMap.get(p.group_id) || 'Group',
-          type: 'Rotational Payout' as const,
-          amount: Number(p.amount || 0),
-          reference: p.reference,
-          status: p.status,
-          date: p.paid_at,
-        })),
-        ...(withdrawalsRes.data || []).map((w) => ({
-          id: w.id,
-          groupName: groupNameMap.get(w.group_id) || 'Group',
-          type: 'Savings Withdrawal' as const,
-          amount: Number(w.amount || 0),
-          reference: null,
-          status: w.status,
-          date: w.requested_at,
-        })),
-      ],
-      disputedTransactions: [
-        ...defaults.map((d) => ({
-          id: d.id,
-          groupName: groupNameMap.get(d.group_id) || 'Group',
-          type: 'Default' as const,
-          amount: Number(d.amount_owed || 0) + Number(d.late_fee_applied || 0),
-          status: d.status,
-          notes: d.notes,
-          date: d.created_at,
-        })),
-        ...claims
-          .filter((c) => c.status === 'rejected')
-          .map((c) => ({
-            id: `rej-${c.id}`,
-            groupName: groupNameMap.get(c.group_id) || 'Group',
-            type: 'Rejected Claim' as const,
-            amount: Number(c.amount || 0),
-            status: 'rejected',
-            notes: c.reference ? `Ref: ${c.reference}` : null,
-            date: c.created_at,
-          })),
-      ],
+      contributionPayments: canInspectTransactions
+        ? [
+            ...rotContribs.map((c) => ({
+              id: c.id,
+              groupName: groupNameMap.get(c.group_id) || 'Group',
+              source: 'Rotational' as const,
+              amountDue: Number(c.amount_due || 0),
+              amountPaid: Number(c.amount_paid || 0),
+              status: c.status,
+              date: c.paid_at,
+            })),
+            ...savContribs.map((s) => ({
+              id: s.id,
+              groupName: groupNameMap.get(s.group_id) || 'Group',
+              source: 'Savings' as const,
+              amountDue: Number(s.amount || 0),
+              amountPaid: s.status === 'verified' ? Number(s.amount || 0) : 0,
+              status: s.status,
+              date: s.submitted_at,
+            })),
+          ]
+        : [],
+      sharedExpenses: canInspectTransactions
+        ? splits.map((s) => {
+            const exp = s.expenses as unknown as {
+              title?: string | null;
+              description?: string | null;
+              date?: string | null;
+              group_id?: string | null;
+            } | null;
+            return {
+              id: s.id,
+              groupName: (exp?.group_id && groupNameMap.get(exp.group_id)) || 'Shared Group',
+              title: hasActiveOperationalIssue
+                ? exp?.title || exp?.description || 'Shared Expense'
+                : 'Shared Expense (private note hidden)',
+              shareAmount: Number(s.amount || 0),
+              amountPaid: Number(s.amount_paid || 0),
+              isPaid: Boolean(s.is_paid),
+              date: s.paid_at || exp?.date || null,
+            };
+          })
+        : [],
+      paymentConfirmations: canInspectTransactions
+        ? [
+            ...claims.map((c) => ({
+              id: c.id,
+              groupName: groupNameMap.get(c.group_id) || 'Group',
+              amount: Number(c.amount || 0),
+              method: c.payment_method,
+              reference: c.reference,
+              status: c.status,
+              createdAt: c.created_at,
+            })),
+            ...expPayments.map((p) => ({
+              id: p.id,
+              groupName: groupNameMap.get(p.group_id) || 'Shared Group',
+              amount: Number(p.amount || 0),
+              method: p.payment_method,
+              reference: p.reference,
+              status: 'paid',
+              createdAt: p.created_at,
+            })),
+          ]
+        : [],
+      payoutRecords: canInspectTransactions
+        ? [
+            ...payouts.map((p) => ({
+              id: p.id,
+              groupName: groupNameMap.get(p.group_id) || 'Group',
+              type: 'Rotational Payout' as const,
+              amount: Number(p.amount || 0),
+              reference: p.reference,
+              status: p.status,
+              date: p.paid_at,
+            })),
+            ...(withdrawalsRes.data || []).map((w) => ({
+              id: w.id,
+              groupName: groupNameMap.get(w.group_id) || 'Group',
+              type: 'Savings Withdrawal' as const,
+              amount: Number(w.amount || 0),
+              reference: null,
+              status: w.status,
+              date: w.requested_at,
+            })),
+          ]
+        : [],
+      disputedTransactions: canInspectTransactions
+        ? [
+            ...defaults.map((d) => ({
+              id: d.id,
+              groupName: groupNameMap.get(d.group_id) || 'Group',
+              type: 'Default' as const,
+              amount: Number(d.amount_owed || 0) + Number(d.late_fee_applied || 0),
+              status: d.status,
+              notes: hasActiveOperationalIssue ? d.notes : null,
+              date: d.created_at,
+            })),
+            ...claims
+              .filter((c) => c.status === 'rejected')
+              .map((c) => ({
+                id: `rej-${c.id}`,
+                groupName: groupNameMap.get(c.group_id) || 'Group',
+                type: 'Rejected Claim' as const,
+                amount: Number(c.amount || 0),
+                status: 'rejected',
+                notes: c.reference ? `Ref: ${c.reference}` : null,
+                date: c.created_at,
+              })),
+          ]
+        : [],
     },
     accountSecurity: {
       hasAuthLink: Boolean(userRow.auth_id),

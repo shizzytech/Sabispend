@@ -452,65 +452,102 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
               <div className="flex items-center gap-2.5">
                 <Lock className="h-4 w-4 text-primary flex-shrink-0" />
                 <span>
-                  <strong>Read-Only Financial Ledger:</strong> Platform administrators can inspect contributions, shared expenses, confirmations, payouts, balances, and disputes here without altering historical financial records.
+                  {member.financialActivity.accessPolicy.canInspectTransactions ? (
+                    <>
+                      <strong>Read-Only Financial Ledger:</strong> Platform administrators can inspect contributions, shared expenses, confirmations, payouts, balances, and disputes here without altering historical financial records.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Role-Restricted Financial View:</strong>{' '}
+                      {member.financialActivity.accessPolicy.restrictionReason}
+                    </>
+                  )}
                 </span>
               </div>
-              <Badge variant="outline">Read-Only</Badge>
+              <Badge variant="outline">
+                {member.financialActivity.accessPolicy.canInspectTransactions
+                  ? 'Read-Only'
+                  : 'Role Restricted'}
+              </Badge>
             </CardContent>
           </Card>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {member.financialActivity.accessPolicy.canInspectTransactions &&
+            member.financialActivity.accessPolicy.memberPrivacyMasked &&
+            member.financialActivity.accessPolicy.restrictionReason && (
+              <Card className="border-amber-300/70 bg-amber-50/50 dark:bg-amber-950/20">
+                <CardContent className="p-3.5 text-xs flex items-center gap-2.5">
+                  <ShieldAlert className="h-4 w-4 text-amber-700 dark:text-amber-300 flex-shrink-0" />
+                  <span>{member.financialActivity.accessPolicy.restrictionReason}</span>
+                </CardContent>
+              </Card>
+            )}
+
+          {!member.financialActivity.accessPolicy.canInspectTransactions ? (
             <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs text-muted-foreground">Confirmed Payments</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-xl font-bold text-emerald-700 dark:text-emerald-300">
-                  {formatNaira(member.financialActivity.summary.confirmedContributions)}
+              <CardContent className="py-10 text-center text-sm text-muted-foreground space-y-1">
+                <p className="font-medium text-foreground">
+                  Individual financial history is minimized for your role ({adminRole}).
+                </p>
+                <p className="text-xs">
+                  Only Super Admin, Finance Ops, and Read-Only Auditor roles may inspect member contribution and payout records.
                 </p>
               </CardContent>
             </Card>
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs text-muted-foreground">Submitted (Pending)</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-xl font-bold text-amber-700 dark:text-amber-300">
-                  {formatNaira(member.financialActivity.summary.submittedClaimsPending)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs text-muted-foreground">Payouts Received</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-xl font-bold text-primary">
-                  {formatNaira(member.financialActivity.summary.payoutsReceived)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs text-muted-foreground">Outstanding Balances</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-xl font-bold">
-                  {formatNaira(member.financialActivity.summary.outstandingObligations)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-xs text-muted-foreground">Disputed / Defaulted</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-xl font-bold text-destructive">
-                  {formatNaira(member.financialActivity.summary.disputedAmount)}
-                </p>
-              </CardContent>
-            </Card>
-          </div>
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <Card>
+                  <CardHeader className="pb-1">
+                    <CardTitle className="text-xs text-muted-foreground">Confirmed Payments</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xl font-bold text-emerald-700 dark:text-emerald-300">
+                      {formatNaira(member.financialActivity.summary.confirmedContributions)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-1">
+                    <CardTitle className="text-xs text-muted-foreground">Submitted (Pending)</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xl font-bold text-amber-700 dark:text-amber-300">
+                      {formatNaira(member.financialActivity.summary.submittedClaimsPending)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-1">
+                    <CardTitle className="text-xs text-muted-foreground">Payouts Received</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xl font-bold text-primary">
+                      {formatNaira(member.financialActivity.summary.payoutsReceived)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-1">
+                    <CardTitle className="text-xs text-muted-foreground">Outstanding Balances</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xl font-bold">
+                      {formatNaira(member.financialActivity.summary.outstandingObligations)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-1">
+                    <CardTitle className="text-xs text-muted-foreground">Disputed / Defaulted</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xl font-bold text-destructive">
+                      {formatNaira(member.financialActivity.summary.disputedAmount)}
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
@@ -697,6 +734,8 @@ export function MemberProfileView({ member, adminRole }: MemberProfileViewProps)
               </CardContent>
             </Card>
           </div>
+          </>
+          )}
         </TabsContent>
 
         {/* Tab 4: Account Security */}

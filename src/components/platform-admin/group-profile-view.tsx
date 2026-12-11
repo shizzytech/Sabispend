@@ -386,32 +386,69 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
               <div className="flex items-center gap-2.5">
                 <Lock className="h-4 w-4 text-primary flex-shrink-0" />
                 <span>
-                  <strong>Immutable Financial Oversight:</strong> Platform administrators can inspect all group financial records here, but cannot casually rewrite contribution statuses or mark unpaid obligations as paid.
+                  {group.financialActivity.accessPolicy.canInspectTransactions ? (
+                    <>
+                      <strong>Immutable Financial Oversight:</strong> Platform administrators can inspect all group financial records here, but cannot casually rewrite contribution statuses or mark unpaid obligations as paid.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Role-Restricted Financial View:</strong>{' '}
+                      {group.financialActivity.accessPolicy.restrictionReason}
+                    </>
+                  )}
                 </span>
               </div>
-              <Badge variant="outline">Read-Only</Badge>
+              <Badge variant="outline">
+                {group.financialActivity.accessPolicy.canInspectTransactions
+                  ? 'Read-Only'
+                  : 'Role Restricted'}
+              </Badge>
             </CardContent>
           </Card>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-            {[
-              { label: 'Expected', val: group.financialActivity.summary.expected },
-              { label: 'Submitted', val: group.financialActivity.summary.submittedPending },
-              { label: 'Confirmed', val: group.financialActivity.summary.confirmed },
-              { label: 'Paid Out', val: group.financialActivity.summary.paidOut },
-              { label: 'Outstanding', val: group.financialActivity.summary.outstandingBalance },
-              { label: 'Disputed', val: group.financialActivity.summary.disputedAmount },
-            ].map((b) => (
-              <Card key={b.label}>
-                <CardHeader className="pb-1">
-                  <CardTitle className="text-xs text-muted-foreground">{b.label}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-lg font-bold">{formatNaira(b.val)}</p>
+          {group.financialActivity.accessPolicy.canInspectTransactions &&
+            group.financialActivity.accessPolicy.memberPrivacyMasked &&
+            group.financialActivity.accessPolicy.restrictionReason && (
+              <Card className="border-amber-300/70 bg-amber-50/50 dark:bg-amber-950/20">
+                <CardContent className="p-3.5 text-xs flex items-center gap-2.5">
+                  <ShieldAlert className="h-4 w-4 text-amber-700 dark:text-amber-300 flex-shrink-0" />
+                  <span>{group.financialActivity.accessPolicy.restrictionReason}</span>
                 </CardContent>
               </Card>
-            ))}
-          </div>
+            )}
+
+          {!group.financialActivity.accessPolicy.canInspectTransactions ? (
+            <Card>
+              <CardContent className="py-10 text-center text-sm text-muted-foreground space-y-1">
+                <p className="font-medium text-foreground">
+                  Group transaction ledgers are minimized for your role ({adminRole}).
+                </p>
+                <p className="text-xs">
+                  Only Super Admin, Finance Ops, and Read-Only Auditor roles may inspect member contribution, expense, and payout ledgers.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                {[
+                  { label: 'Expected', val: group.financialActivity.summary.expected },
+                  { label: 'Submitted', val: group.financialActivity.summary.submittedPending },
+                  { label: 'Confirmed', val: group.financialActivity.summary.confirmed },
+                  { label: 'Paid Out', val: group.financialActivity.summary.paidOut },
+                  { label: 'Outstanding', val: group.financialActivity.summary.outstandingBalance },
+                  { label: 'Disputed', val: group.financialActivity.summary.disputedAmount },
+                ].map((b) => (
+                  <Card key={b.label}>
+                    <CardHeader className="pb-1">
+                      <CardTitle className="text-xs text-muted-foreground">{b.label}</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <p className="text-lg font-bold">{formatNaira(b.val)}</p>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
@@ -580,6 +617,8 @@ export function GroupProfileView({ group, adminRole }: GroupProfileViewProps) {
               </CardContent>
             </Card>
           </div>
+          </>
+          )}
         </TabsContent>
 
         {/* Tab 4: Contribution Cycles */}
